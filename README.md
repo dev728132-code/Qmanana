@@ -25,4 +25,11 @@ Native Android application built with **Kotlin**, **Jetpack Compose**, **Materia
 ./gradlew assembleDebug
 FIRESTORE_EMULATOR_HOST="127.0.0.1:8085" node --test firestore.test.js
 ```
+
+## Download APK via GitHub Actions
+The repository includes `.github/workflows/build-apk.yml`, which restores `debug.keystore` from `debug.keystore.base64` (preserving the registered Firebase & OAuth SHA-1) and builds the APK automatically on every push or manual run:
+1. Push your changes to GitHub.
+2. Open your repository's **Actions** tab → **Build Android APK** (or check **Releases** → **NEXORA AI (Latest APK)**).
+3. Download **`NEXORA-AI-APK`** (contains `NEXORA-AI-debug.apk`).
+
 Minimum Android SDK: API 24 (Android 7.0+) · Target SDK: 37.
