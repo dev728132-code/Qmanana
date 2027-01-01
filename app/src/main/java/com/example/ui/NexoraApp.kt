@@ -107,6 +107,7 @@ fun NexoraRoot(onThemeChanged: (Boolean) -> Unit) {
 
     var showSplash by remember { mutableStateOf(true) }
     var currentDarkTheme by remember { mutableStateOf(initialDark) }
+    var offlineMode by remember { mutableStateOf(false) }
     val hasFirebaseConfig = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
     val currentUser by if (hasFirebaseConfig) {
         Firebase.auth.authStateFlow()
@@ -135,10 +136,33 @@ fun NexoraRoot(onThemeChanged: (Boolean) -> Unit) {
     NexoraTheme(darkTheme = currentDarkTheme) {
         Box(modifier = Modifier.fillMaxSize()) {
             val user = currentUser
-            if (!hasFirebaseConfig || user == null) {
+            if (!hasFirebaseConfig && offlineMode) {
+                val localViewModel: NexoraLocalViewModel = viewModel(
+                    factory = viewModelFactory {
+                        initializer {
+                            val app = checkNotNull(this[APPLICATION_KEY]) {
+                                "APPLICATION_KEY missing from CreationExtras"
+                            }
+                            NexoraLocalViewModel(localStore = NexoraLocalStore(app))
+                        }
+                    }
+                )
+                val state by localViewModel.uiState.collectAsStateWithLifecycle()
+                LaunchedEffect(state.isDarkTheme) {
+                    currentDarkTheme = state.isDarkTheme
+                }
+                NexoraWorkspaceShell(
+                    viewModel = localViewModel,
+                    isOfflineMode = true,
+                    onSignOut = { offlineMode = false }
+                )
+            } else if (!hasFirebaseConfig || user == null) {
                 AuthScreen(
                     onAuthSuccess = {},
-                    firebaseConfigured = hasFirebaseConfig
+                    firebaseConfigured = hasFirebaseConfig,
+                    onContinueOffline = if (!hasFirebaseConfig) {
+                        { offlineMode = true }
+                    } else null
                 )
             } else {
                 val uid = user.uid
@@ -166,8 +190,9 @@ fun NexoraRoot(onThemeChanged: (Boolean) -> Unit) {
                     LaunchedEffect(state.isDarkTheme) {
                         currentDarkTheme = state.isDarkTheme
                     }
-                    NexoraAuthenticatedShell(
+                    NexoraWorkspaceShell(
                         viewModel = cloudViewModel,
+                        isOfflineMode = false,
                         onSignOut = {
                             val credentialManager = CredentialManager.create(context)
                             signOut(credentialManager, scope)
@@ -187,8 +212,9 @@ fun NexoraRoot(onThemeChanged: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun NexoraAuthenticatedShell(
-    viewModel: NexoraCloudViewModel,
+private fun NexoraWorkspaceShell(
+    viewModel: NexoraWorkspaceContract,
+    isOfflineMode: Boolean,
     onSignOut: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -377,6 +403,7 @@ private fun NexoraAuthenticatedShell(
                                     onOpenSettings = viewModel::openSettings,
                                     onExportData = exportJson,
                                     onSignOut = onSignOut,
+                                    isOfflineMode = isOfflineMode,
                                     modifier = contentModifier
                                 )
                             }

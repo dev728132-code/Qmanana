@@ -54,6 +54,7 @@ import com.example.ui.theme.NexoraThemeExtras
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
     firebaseConfigured: Boolean = true,
+    onContinueOffline: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -129,68 +130,99 @@ fun AuthScreen(
                 )
             }
 
-            val activeBannerMessage = errorMessage ?: if (!firebaseConfigured) {
-                "Firebase config (app/google-services.json) was not included in this build. Export the APK from AI Studio or add GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets."
-            } else null
-
-            if (activeBannerMessage != null) {
+            if (!firebaseConfigured && onContinueOffline != null) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    color = NexoraThemeExtras.colors.danger.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, NexoraThemeExtras.colors.danger.copy(alpha = 0.35f))
+                    color = NexoraThemeExtras.colors.accentBlue.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, NexoraThemeExtras.colors.accentBlue.copy(alpha = 0.35f))
                 ) {
                     Text(
-                        text = activeBannerMessage,
+                        text = "Cloud Sync is not configured in this build (google-services.json omitted). All Study, Creator Studio, Notes, Tasks, and Lab tools work right now in Local Workspace.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = NexoraThemeExtras.colors.danger,
+                        color = NexoraThemeExtras.colors.textSecondary,
                         modifier = Modifier.padding(12.dp)
                     )
                 }
-            }
 
-            Button(
-                onClick = {
-                    errorMessage = null
-                    isLoading = true
-                    onGoogleSignInClicked(
-                        context = context,
-                        credentialManager = credentialManager,
-                        onAuthSuccess = {
-                            isLoading = false
-                            onAuthSuccess()
-                        },
-                        onAuthError = { msg ->
-                            isLoading = false
-                            errorMessage = msg
-                        },
-                        scope = scope,
-                        onAuthCancelled = {
-                            isLoading = false
-                        }
-                    )
-                },
-                enabled = !isLoading,
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("google_sign_in_button")
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        strokeWidth = 2.dp
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("Signing in...", fontWeight = FontWeight.SemiBold)
-                } else {
-                    Text("Sign in with Google", style = MaterialTheme.typography.titleMedium)
+                Button(
+                    onClick = onContinueOffline,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("continue_offline_button")
+                ) {
+                    Text("Continue in Local Workspace", style = MaterialTheme.typography.titleMedium)
+                }
+            } else {
+                val activeBannerMessage = errorMessage ?: if (!firebaseConfigured) {
+                    "Firebase config (app/google-services.json) was not included in this build. Export the APK from AI Studio or add GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets."
+                } else null
+
+                if (activeBannerMessage != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = NexoraThemeExtras.colors.danger.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, NexoraThemeExtras.colors.danger.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = activeBannerMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NexoraThemeExtras.colors.danger,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        errorMessage = null
+                        isLoading = true
+                        onGoogleSignInClicked(
+                            context = context,
+                            credentialManager = credentialManager,
+                            onAuthSuccess = {
+                                isLoading = false
+                                onAuthSuccess()
+                            },
+                            onAuthError = { msg ->
+                                isLoading = false
+                                errorMessage = msg
+                            },
+                            scope = scope,
+                            onAuthCancelled = {
+                                isLoading = false
+                            }
+                        )
+                    },
+                    enabled = !isLoading,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("google_sign_in_button")
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("Signing in...", fontWeight = FontWeight.SemiBold)
+                    } else {
+                        Text("Sign in with Google", style = MaterialTheme.typography.titleMedium)
+                    }
                 }
             }
         }

@@ -90,11 +90,11 @@ class NexoraCloudViewModel(
     private val initialDisplayName: String,
     private val initialEmail: String,
     private val youTubeApi: YouTubeApiService = YouTubeApiService()
-) : ViewModel() {
+) : ViewModel(), NexoraWorkspaceContract {
 
-    val aiGateway: AiProviderGateway = StageOneAiProviderGateway()
+    override val aiGateway: AiProviderGateway = StageOneAiProviderGateway()
 
-    val searchableTools: List<SearchableTool> = listOf(
+    override val searchableTools: List<SearchableTool> = listOf(
         SearchableTool("st_ai", "AI Assistant", "Cloud chat history, prompt drafts & model setup", NexoraTab.AI),
         SearchableTool("st_study_ch", "Study Master · Chapters", "CBSE Class 6–12 outlines & synced progress", NexoraTab.STUDY, 0),
         SearchableTool("st_study_qz", "Study Master · Quiz", "Practice MCQs with hints & explanations", NexoraTab.STUDY, 1),
@@ -202,7 +202,7 @@ class NexoraCloudViewModel(
         StudioExtraBundle(uploads, activities, gallery, yt)
     }
 
-    val uiState: StateFlow<NexoraUiState> = combine(
+    override val uiState: StateFlow<NexoraUiState> = combine(
         navState,
         coreStreamsFlow,
         contentStreamsFlow,
@@ -307,7 +307,7 @@ class NexoraCloudViewModel(
 
     // --- Navigation & Local UI ---
 
-    fun selectTab(tab: NexoraTab, subTab: Int? = null) {
+    override fun selectTab(tab: NexoraTab, subTab: Int?) {
         navState.update { state ->
             state.copy(
                 currentTab = tab,
@@ -319,36 +319,36 @@ class NexoraCloudViewModel(
         }
     }
 
-    fun setStudySubTab(index: Int) = navState.update { it.copy(activeStudySubTab = index) }
-    fun setStudioSubTab(index: Int) = navState.update { it.copy(activeStudioSubTab = index) }
-    fun setToolsSubTab(index: Int) = navState.update { it.copy(activeToolsSubTab = index) }
-    fun openSettings() = navState.update { it.copy(inSettings = true) }
-    fun closeSettings() = navState.update { it.copy(inSettings = false) }
-    fun updateSearchQuery(query: String) = navState.update { it.copy(searchQuery = query) }
-    fun clearStatusMessage() = navState.update { it.copy(statusMessage = null, syncError = null) }
+    override fun setStudySubTab(index: Int) = navState.update { it.copy(activeStudySubTab = index) }
+    override fun setStudioSubTab(index: Int) = navState.update { it.copy(activeStudioSubTab = index) }
+    override fun setToolsSubTab(index: Int) = navState.update { it.copy(activeToolsSubTab = index) }
+    override fun openSettings() = navState.update { it.copy(inSettings = true) }
+    override fun closeSettings() = navState.update { it.copy(inSettings = false) }
+    override fun updateSearchQuery(query: String) = navState.update { it.copy(searchQuery = query) }
+    override fun clearStatusMessage() = navState.update { it.copy(statusMessage = null, syncError = null) }
 
     // --- Workspace Preferences & Profile ---
 
-    fun setDarkTheme(dark: Boolean) {
+    override fun setDarkTheme(dark: Boolean) {
         localStore.saveState(uiState.value.copy(isDarkTheme = dark))
         launchMutation("Switched theme", if (dark) "Dark obsidian mode" else "Light precision mode", "Settings") {
             repository.updateWorkspaceFields(currentUserId, mapOf("darkTheme" to dark))
         }
     }
 
-    fun setLanguage(language: AppLanguage) {
+    override fun setLanguage(language: AppLanguage) {
         launchMutation("Updated language", language.displayName, "Settings") {
             repository.updateWorkspaceFields(currentUserId, mapOf("language" to language.name))
         }
     }
 
-    fun setNotifications(enabled: Boolean) {
+    override fun setNotifications(enabled: Boolean) {
         launchMutation {
             repository.updateWorkspaceFields(currentUserId, mapOf("notificationsEnabled" to enabled))
         }
     }
 
-    fun setAiProvider(option: AiProviderOption, modelLabel: String, endpoint: String = "") {
+    override fun setAiProvider(option: AiProviderOption, modelLabel: String, endpoint: String) {
         launchMutation("Updated AI provider selection", option.label, "Settings") {
             repository.updateWorkspaceFields(
                 currentUserId,
@@ -361,7 +361,7 @@ class NexoraCloudViewModel(
         }
     }
 
-    fun updateProfile(name: String, role: String) {
+    override fun updateProfile(name: String, role: String) {
         val cleanName = name.trim().ifBlank { "Explorer" }.take(60)
         val cleanRole = role.trim().ifBlank { "Student · Creator · Builder" }.take(100)
         launchMutation("Updated profile", cleanName, "Profile", "Profile saved to cloud") {
@@ -374,7 +374,7 @@ class NexoraCloudViewModel(
 
     // --- AI Assistant Conversations (Cloud Persisted) ---
 
-    fun createNewConversation() {
+    override fun createNewConversation() {
         val current = uiState.value
         viewModelScope.launch {
             val res = repository.createConversation(
@@ -394,25 +394,25 @@ class NexoraCloudViewModel(
         }
     }
 
-    fun selectConversation(id: String) {
+    override fun selectConversation(id: String) {
         selectedConvoIdFlow.value = id
         navState.update { it.copy(activeConversationId = id) }
     }
 
-    fun renameConversation(id: String, newTitle: String) {
+    override fun renameConversation(id: String, newTitle: String) {
         if (newTitle.isBlank()) return
         launchMutation {
             repository.renameConversation(currentUserId, id, newTitle, nowShort())
         }
     }
 
-    fun deleteConversation(id: String) {
+    override fun deleteConversation(id: String) {
         launchMutation("Deleted conversation", "", "AI") {
             repository.deleteConversation(currentUserId, id)
         }
     }
 
-    fun sendPromptDraft(rawText: String) {
+    override fun sendPromptDraft(rawText: String) {
         val prompt = rawText.trim()
         if (prompt.isEmpty()) return
         val current = uiState.value
@@ -448,7 +448,7 @@ class NexoraCloudViewModel(
 
     // --- Study Master (Cloud Persisted) ---
 
-    fun selectClassLevel(classLevel: Int) {
+    override fun selectClassLevel(classLevel: Int) {
         val subjects = StudyCurriculum.subjectsForClass(classLevel)
         val currentSubj = uiState.value.selectedSubject
         val nextSubject = if (currentSubj in subjects) currentSubj else subjects.first()
@@ -463,13 +463,13 @@ class NexoraCloudViewModel(
         }
     }
 
-    fun selectSubject(subject: String) {
+    override fun selectSubject(subject: String) {
         launchMutation {
             repository.updateWorkspaceFields(currentUserId, mapOf("selectedSubject" to subject.take(60)))
         }
     }
 
-    fun toggleChapterCompleted(chapterId: String, chapterTitle: String) {
+    override fun toggleChapterCompleted(chapterId: String, chapterTitle: String) {
         val next = uiState.value.completedChapterIds.toMutableSet()
         if (!next.add(chapterId)) next.remove(chapterId)
         launchMutation("Updated study progress", chapterTitle, "Study") {
@@ -480,27 +480,27 @@ class NexoraCloudViewModel(
         }
     }
 
-    fun addTimetableSlot(day: String, time: String, subject: String, focus: String) {
+    override fun addTimetableSlot(day: String, time: String, subject: String, focus: String) {
         if (subject.isBlank() || time.isBlank()) return
         launchMutation("Added study slot", "$day · $subject", "Study") {
             repository.addTimetableSlot(currentUserId, day, time, subject, focus)
         }
     }
 
-    fun deleteTimetableSlot(id: String) {
+    override fun deleteTimetableSlot(id: String) {
         launchMutation { repository.deleteTimetableSlot(currentUserId, id) }
     }
 
     // --- Creator Studio & YouTube (Stage 3) ---
 
-    fun addCreatorIdea(title: String, format: String, plannedDay: String, notes: String = "") {
+    override fun addCreatorIdea(title: String, format: String, plannedDay: String, notes: String) {
         if (title.isBlank()) return
         launchMutation("Added video idea", title.trim(), "Studio") {
             repository.addCreatorIdea(currentUserId, title, format, plannedDay, notes)
         }
     }
 
-    fun updateCreatorIdea(
+    override fun updateCreatorIdea(
         id: String,
         title: String,
         format: String,
@@ -514,7 +514,7 @@ class NexoraCloudViewModel(
         }
     }
 
-    fun cycleIdeaStatus(id: String) {
+    override fun cycleIdeaStatus(id: String) {
         val idea = uiState.value.creatorIdeas.firstOrNull { it.id == id } ?: return
         val next = when (idea.status) {
             "Idea" -> "Scripting"
@@ -525,11 +525,11 @@ class NexoraCloudViewModel(
         launchMutation { repository.updateIdeaStatus(currentUserId, id, next) }
     }
 
-    fun deleteCreatorIdea(id: String) {
+    override fun deleteCreatorIdea(id: String) {
         launchMutation { repository.deleteCreatorIdea(currentUserId, id) }
     }
 
-    fun saveCreatorScript(
+    override fun saveCreatorScript(
         id: String?,
         title: String,
         format: String,
@@ -537,7 +537,7 @@ class NexoraCloudViewModel(
         body: String,
         description: String,
         hashtags: String,
-        thumbnailConcept: String = ""
+        thumbnailConcept: String
     ) {
         if (title.isBlank()) return
         launchMutation(
@@ -561,21 +561,21 @@ class NexoraCloudViewModel(
         }
     }
 
-    fun deleteCreatorScript(id: String) {
+    override fun deleteCreatorScript(id: String) {
         launchMutation("Deleted script", "", "Studio") {
             repository.deleteCreatorScript(currentUserId, id)
         }
     }
 
-    fun setYouTubeConnecting(connecting: Boolean) {
+    override fun setYouTubeConnecting(connecting: Boolean) {
         youTubeSessionFlow.update { it.copy(isConnecting = connecting, error = if (connecting) null else it.error) }
     }
 
-    fun setYouTubeError(message: String?) {
+    override fun setYouTubeError(message: String?) {
         youTubeSessionFlow.update { it.copy(isConnecting = false, error = message) }
     }
 
-    fun onYouTubeAuthorized(accessToken: String) {
+    override fun onYouTubeAuthorized(accessToken: String) {
         youTubeSessionFlow.update { it.copy(isConnecting = true, error = null) }
         viewModelScope.launch {
             val res = youTubeApi.fetchMyChannel(accessToken)
@@ -603,7 +603,7 @@ class NexoraCloudViewModel(
         }
     }
 
-    fun disconnectYouTube(context: Context) {
+    override fun disconnectYouTube(context: Context) {
         val currentSession = youTubeSessionFlow.value
         youTubeSessionFlow.value = YouTubeSessionState()
         viewModelScope.launch {
@@ -613,11 +613,11 @@ class NexoraCloudViewModel(
         }
     }
 
-    fun clearUploadProgress() {
+    override fun clearUploadProgress() {
         youTubeSessionFlow.update { it.copy(uploadProgress = UploadProgressState.Idle) }
     }
 
-    fun approveAndUploadVideo(
+    override fun approveAndUploadVideo(
         context: Context,
         videoUri: Uri,
         title: String,
@@ -724,79 +724,79 @@ class NexoraCloudViewModel(
         }
     }
 
-    fun deleteUploadRecord(id: String) {
+    override fun deleteUploadRecord(id: String) {
         launchMutation { repository.deleteUploadRecord(currentUserId, id) }
     }
 
     // --- Productivity: Tasks, Habits, Goals, Notes (Cloud Persisted) ---
 
-    fun addTask(title: String, category: String, priority: TaskPriority) {
+    override fun addTask(title: String, category: String, priority: TaskPriority) {
         if (title.isBlank()) return
         launchMutation("Added task", title.trim(), "Tools") {
             repository.addTask(currentUserId, title, category, priority)
         }
     }
 
-    fun toggleTask(id: String) {
+    override fun toggleTask(id: String) {
         val task = uiState.value.tasks.firstOrNull { it.id == id } ?: return
         launchMutation {
             repository.toggleTask(currentUserId, id, !task.isDone)
         }
     }
 
-    fun deleteTask(id: String) {
+    override fun deleteTask(id: String) {
         launchMutation { repository.deleteTask(currentUserId, id) }
     }
 
-    fun addHabit(title: String, schedule: String) {
+    override fun addHabit(title: String, schedule: String) {
         if (title.isBlank()) return
         launchMutation("Added habit", title.trim(), "Tools") {
             repository.addHabit(currentUserId, title, schedule)
         }
     }
 
-    fun toggleHabit(id: String) {
+    override fun toggleHabit(id: String) {
         val habit = uiState.value.habits.firstOrNull { it.id == id } ?: return
         launchMutation { repository.toggleHabit(currentUserId, habit) }
     }
 
-    fun addGoal(title: String, area: String, target: String) {
+    override fun addGoal(title: String, area: String, target: String) {
         if (title.isBlank()) return
         launchMutation("Added goal", title.trim(), "Tools") {
             repository.addGoal(currentUserId, title, area, target)
         }
     }
 
-    fun updateGoalProgress(id: String, delta: Int) {
+    override fun updateGoalProgress(id: String, delta: Int) {
         val goal = uiState.value.goals.firstOrNull { it.id == id } ?: return
         val next = (goal.progressPercent + delta).coerceIn(0, 100)
         launchMutation { repository.updateGoalProgress(currentUserId, id, next) }
     }
 
-    fun deleteGoal(id: String) {
+    override fun deleteGoal(id: String) {
         launchMutation { repository.deleteGoal(currentUserId, id) }
     }
 
-    fun addNote(title: String, content: String) {
+    override fun addNote(title: String, content: String) {
         if (title.isBlank() && content.isBlank()) return
         launchMutation("Saved note", title.trim().ifBlank { "Untitled Note" }, "Tools") {
             repository.addNote(currentUserId, title, content, nowShort())
         }
     }
 
-    fun deleteNote(id: String) {
+    override fun deleteNote(id: String) {
         launchMutation { repository.deleteNote(currentUserId, id) }
     }
 
     // --- Developer Lab & Creative Lab ---
 
-    fun updateDevCode(code: String) {
+    override fun updateDevCode(code: String) {
         launchMutation {
             repository.updateWorkspaceFields(currentUserId, mapOf("devCodeHtml" to code.take(20000)))
         }
     }
 
-    fun formatDevCode() {
+    override fun formatDevCode() {
         val current = uiState.value.devCodeHtml
         val formatted = current
             .replace(Regex(">\\s+<"), ">\n<")
@@ -808,28 +808,28 @@ class NexoraCloudViewModel(
         }
     }
 
-    fun selectAspectRatio(ratio: String) {
+    override fun selectAspectRatio(ratio: String) {
         launchMutation {
             repository.updateWorkspaceFields(currentUserId, mapOf("selectedAspectRatio" to ratio))
         }
     }
 
-    fun addCreativeAsset(uriString: String, label: String) {
+    override fun addCreativeAsset(uriString: String, label: String) {
         val currentRatio = uiState.value.selectedAspectRatio
         val updated = listOf(com.example.data.CreativeAssetRef(newId(), uriString, label, currentRatio)) + galleryFlow.value
         galleryFlow.value = updated
         localStore.saveState(uiState.value.copy(creativeGallery = updated))
     }
 
-    fun removeCreativeAsset(id: String) {
+    override fun removeCreativeAsset(id: String) {
         val updated = galleryFlow.value.filterNot { it.id == id }
         galleryFlow.value = updated
         localStore.saveState(uiState.value.copy(creativeGallery = updated))
     }
 
-    fun exportDataJson(): String = localStore.exportAsJson(uiState.value)
+    override fun exportDataJson(): String = localStore.exportAsJson(uiState.value)
 
-    fun resetAllLocalData() {
+    override fun resetAllLocalData() {
         localStore.clearAll()
         galleryFlow.value = emptyList()
         launchMutation(successToast = "Cloud workspace reset") {

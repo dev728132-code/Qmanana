@@ -57,6 +57,7 @@ fun ProfileScreen(
     onOpenSettings: () -> Unit,
     onExportData: () -> Unit,
     onSignOut: () -> Unit,
+    isOfflineMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var showEditDialog by remember { mutableStateOf(false) }
@@ -130,14 +131,20 @@ fun ProfileScreen(
                 }
                 Spacer(modifier = Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatusPill(label = "CLOUD SYNCED", dotColor = NexoraThemeExtras.colors.success)
+                    StatusPill(
+                        label = if (isOfflineMode) "LOCAL WORKSPACE" else "CLOUD SYNCED",
+                        dotColor = if (isOfflineMode) NexoraThemeExtras.colors.accentBlue else NexoraThemeExtras.colors.success
+                    )
                     StatusPill(label = state.language.shortCode, dotColor = NexoraThemeExtras.colors.accentViolet)
                 }
             }
         }
 
         item {
-            SectionHeader(title = "Synced Workspace", subtitle = "Live counts from your private Firestore database")
+            SectionHeader(
+                title = if (isOfflineMode) "Local Workspace" else "Synced Workspace",
+                subtitle = if (isOfflineMode) "Saved on this device via LocalStore" else "Live counts from your private Firestore database"
+            )
             Spacer(modifier = Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricTile("Tasks", state.tasks.size.toString(), Modifier.weight(1f))
@@ -206,7 +213,7 @@ fun ProfileScreen(
             ) {
                 Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Sign Out")
+                Text(if (isOfflineMode) "Exit Local Workspace" else "Sign Out")
             }
             Spacer(modifier = Modifier.height(8.dp))
         }
