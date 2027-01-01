@@ -53,6 +53,7 @@ import com.example.ui.theme.NexoraThemeExtras
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
+    firebaseConfigured: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -87,7 +88,7 @@ fun AuthScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             StatusPill(
-                label = "STAGE 2 · CLOUD CORE",
+                label = "STAGE 3 · NEXORA AI",
                 dotColor = NexoraThemeExtras.colors.accentBlue
             )
 
@@ -128,7 +129,11 @@ fun AuthScreen(
                 )
             }
 
-            if (errorMessage != null) {
+            val activeBannerMessage = errorMessage ?: if (!firebaseConfigured) {
+                "Firebase config (app/google-services.json) was not included in this build. Export the APK from AI Studio or add GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets."
+            } else null
+
+            if (activeBannerMessage != null) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -136,7 +141,7 @@ fun AuthScreen(
                     border = BorderStroke(1.dp, NexoraThemeExtras.colors.danger.copy(alpha = 0.35f))
                 ) {
                     Text(
-                        text = errorMessage!!,
+                        text = activeBannerMessage,
                         style = MaterialTheme.typography.bodySmall,
                         color = NexoraThemeExtras.colors.danger,
                         modifier = Modifier.padding(12.dp)

@@ -93,6 +93,7 @@ import com.example.ui.screens.ToolsScreen
 import com.example.ui.theme.NexoraTheme
 import com.example.ui.theme.NexoraThemeExtras
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
@@ -106,11 +107,16 @@ fun NexoraRoot(onThemeChanged: (Boolean) -> Unit) {
 
     var showSplash by remember { mutableStateOf(true) }
     var currentDarkTheme by remember { mutableStateOf(initialDark) }
-    val currentUser by Firebase.auth.authStateFlow()
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    val hasFirebaseConfig = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
+    val currentUser by if (hasFirebaseConfig) {
+        Firebase.auth.authStateFlow()
+            .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    } else {
+        remember { mutableStateOf(null) }
+    }
 
-    LaunchedEffect(Unit) {
-        if (Firebase.auth.currentUser == null) {
+    LaunchedEffect(hasFirebaseConfig) {
+        if (hasFirebaseConfig && Firebase.auth.currentUser == null) {
             val credentialManager = CredentialManager.create(context)
             attemptAutoSignIn(
                 context = context,
@@ -129,8 +135,11 @@ fun NexoraRoot(onThemeChanged: (Boolean) -> Unit) {
     NexoraTheme(darkTheme = currentDarkTheme) {
         Box(modifier = Modifier.fillMaxSize()) {
             val user = currentUser
-            if (user == null) {
-                AuthScreen(onAuthSuccess = {})
+            if (!hasFirebaseConfig || user == null) {
+                AuthScreen(
+                    onAuthSuccess = {},
+                    firebaseConfigured = hasFirebaseConfig
+                )
             } else {
                 val uid = user.uid
                 androidx.compose.runtime.key(uid) {
