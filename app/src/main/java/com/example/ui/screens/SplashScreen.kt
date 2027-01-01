@@ -87,7 +87,7 @@ fun SplashScreen(onFinished: () -> Unit) {
             )
             Spacer(modifier = Modifier.height(24.dp))
             StatusPill(
-                label = "STAGE 3 · CREATOR STUDIO",
+                label = "NEXORA AI · LIVE WORKSPACE",
                 dotColor = NexoraThemeExtras.colors.accentBlue,
                 backgroundColor = Color.Transparent
             )

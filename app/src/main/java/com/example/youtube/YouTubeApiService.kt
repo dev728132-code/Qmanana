@@ -63,7 +63,7 @@ class YouTubeApiService(
             )
         }
 
-    suspend fun fetchMyChannel(accessToken: String): Result<YouTubeChannelInfo> =
+    suspend fun fetchMyChannel(accessToken: String, connectionMode: String = "Google OAuth"): Result<YouTubeChannelInfo> =
         withContext(Dispatchers.IO) {
             try {
                 val request = Request.Builder()
@@ -72,48 +72,94 @@ class YouTubeApiService(
                     .get()
                     .build()
 
-                client.newCall(request).execute().use { response ->
-                    val bodyText = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        return@withContext Result.failure(
-                            IllegalStateException(extractYouTubeError(response.code, bodyText))
-                        )
-                    }
-                    val root = JSONObject(bodyText)
-                    val items = root.optJSONArray("items")
-                    if (items == null || items.length() == 0) {
-                        return@withContext Result.failure(
-                            IllegalStateException("No YouTube channel found on this Google account.")
-                        )
-                    }
-                    val ch = items.getJSONObject(0)
-                    val snippet = ch.optJSONObject("snippet")
-                    val stats = ch.optJSONObject("statistics")
-                    val thumbs = snippet?.optJSONObject("thumbnails")
-                    val thumbUrl = thumbs?.optJSONObject("high")?.optString("url")
-                        ?.takeIf { it.isNotBlank() }
-                        ?: thumbs?.optJSONObject("default")?.optString("url").orEmpty()
-                    val hiddenSubs = stats?.optBoolean("hiddenSubscriberCount", true) ?: true
-                    val subs = if (!hiddenSubs) stats?.optString("subscriberCount")?.takeIf { it.isNotBlank() } else null
-                    val videos = stats?.optString("videoCount")?.takeIf { it.isNotBlank() }
-
-                    Result.success(
-                        YouTubeChannelInfo(
-                            channelId = ch.optString("id"),
-                            title = snippet?.optString("title")?.ifBlank { "YouTube Channel" } ?: "YouTube Channel",
-                            handle = snippet?.optString("customUrl").orEmpty(),
-                            thumbnailUrl = thumbUrl,
-                            subscriberCount = subs,
-                            videoCount = videos
-                        )
-                    )
-                }
+                executeChannelRequest(request, canUpload = true, connectionMode = connectionMode)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Result.failure(e)
             }
         }
+
+    suspend fun fetchChannelByApiKey(apiKey: String, channelQuery: String): Result<YouTubeChannelInfo> =
+        withContext(Dispatchers.IO) {
+            try {
+                val cleanKey = apiKey.trim()
+                val rawQuery = channelQuery.trim()
+                if (cleanKey.isBlank()) {
+                    return@withContext Result.failure(IllegalStateException("Enter your YouTube Data API v3 key first."))
+                }
+                if (rawQuery.isBlank()) {
+                    return@withContext Result.failure(IllegalStateException("Enter your channel @handle or Channel ID (UC...)."))
+                }
+                val encodedKey = java.net.URLEncoder.encode(cleanKey, "UTF-8")
+                val url = when {
+                    rawQuery.startsWith("UC") && rawQuery.length >= 20 -> {
+                        val enc = java.net.URLEncoder.encode(rawQuery, "UTF-8")
+                        "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&id=$enc&key=$encodedKey"
+                    }
+                    else -> {
+                        val handle = if (rawQuery.startsWith("@")) rawQuery else "@$rawQuery"
+                        val enc = java.net.URLEncoder.encode(handle, "UTF-8")
+                        "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&forHandle=$enc&key=$encodedKey"
+                    }
+                }
+                val request = Request.Builder().url(url).get().build()
+                executeChannelRequest(
+                    request = request,
+                    canUpload = false,
+                    connectionMode = "API Key (Read-Only)"
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    private fun executeChannelRequest(
+        request: Request,
+        canUpload: Boolean,
+        connectionMode: String
+    ): Result<YouTubeChannelInfo> {
+        client.newCall(request).execute().use { response ->
+            val bodyText = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                return Result.failure(
+                    IllegalStateException(extractYouTubeError(response.code, bodyText))
+                )
+            }
+            val root = JSONObject(bodyText)
+            val items = root.optJSONArray("items")
+            if (items == null || items.length() == 0) {
+                return Result.failure(
+                    IllegalStateException("No matching YouTube channel was found. Check your @handle or Channel ID.")
+                )
+            }
+            val ch = items.getJSONObject(0)
+            val snippet = ch.optJSONObject("snippet")
+            val stats = ch.optJSONObject("statistics")
+            val thumbs = snippet?.optJSONObject("thumbnails")
+            val thumbUrl = thumbs?.optJSONObject("high")?.optString("url")
+                ?.takeIf { it.isNotBlank() }
+                ?: thumbs?.optJSONObject("default")?.optString("url").orEmpty()
+            val hiddenSubs = stats?.optBoolean("hiddenSubscriberCount", true) ?: true
+            val subs = if (!hiddenSubs) stats?.optString("subscriberCount")?.takeIf { it.isNotBlank() } else null
+            val videos = stats?.optString("videoCount")?.takeIf { it.isNotBlank() }
+
+            return Result.success(
+                YouTubeChannelInfo(
+                    channelId = ch.optString("id"),
+                    title = snippet?.optString("title")?.ifBlank { "YouTube Channel" } ?: "YouTube Channel",
+                    handle = snippet?.optString("customUrl").orEmpty(),
+                    thumbnailUrl = thumbUrl,
+                    subscriberCount = subs,
+                    videoCount = videos,
+                    canUpload = canUpload,
+                    connectionMode = connectionMode
+                )
+            )
+        }
+    }
 
     suspend fun uploadVideoResumable(
         context: Context,

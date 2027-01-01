@@ -80,6 +80,7 @@ import com.example.auth.authStateFlow
 import com.example.auth.signOut
 import com.example.data.NexoraLocalStore
 import com.example.data.NexoraTab
+import com.example.data.TaskPriority
 import com.example.data.firebase.NexoraCloudRepository
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AuthScreen
@@ -143,7 +144,10 @@ fun NexoraRoot(onThemeChanged: (Boolean) -> Unit) {
                             val app = checkNotNull(this[APPLICATION_KEY]) {
                                 "APPLICATION_KEY missing from CreationExtras"
                             }
-                            NexoraLocalViewModel(localStore = NexoraLocalStore(app))
+                            NexoraLocalViewModel(
+                                appContext = app,
+                                localStore = NexoraLocalStore(app)
+                            )
                         }
                     }
                 )
@@ -177,6 +181,7 @@ fun NexoraRoot(onThemeChanged: (Boolean) -> Unit) {
                                 val databaseId = app.getString(R.string.firestore_database_id)
                                 val db = FirebaseFirestore.getInstance(databaseId)
                                 NexoraCloudViewModel(
+                                    appContext = app,
                                     repository = NexoraCloudRepository(db),
                                     localStore = NexoraLocalStore(app),
                                     currentUserId = uid,
@@ -319,6 +324,8 @@ private fun NexoraWorkspaceShell(
                             onSetLanguage = viewModel::setLanguage,
                             onSetNotifications = viewModel::setNotifications,
                             onSetAiProvider = viewModel::setAiProvider,
+                            onSaveProviderConfig = viewModel::saveProviderConfig,
+                            onTestProviderConnection = viewModel::testProviderConnection,
                             onExportData = exportJson,
                             onResetData = viewModel::resetAllLocalData,
                             modifier = contentModifier.navigationBarsPadding()
@@ -333,6 +340,8 @@ private fun NexoraWorkspaceShell(
                                     onNavigate = viewModel::selectTab,
                                     onOpenSettings = viewModel::openSettings,
                                     onToggleTask = viewModel::toggleTask,
+                                    onRunAutomation = viewModel::runWorkspaceAutomation,
+                                    onClearAutomationReport = viewModel::clearAutomationReport,
                                     modifier = contentModifier
                                 )
                                 NexoraTab.AI -> AiAssistantScreen(
@@ -342,7 +351,20 @@ private fun NexoraWorkspaceShell(
                                     onSelectChat = viewModel::selectConversation,
                                     onRenameChat = viewModel::renameConversation,
                                     onDeleteChat = viewModel::deleteConversation,
+                                    onAttachUri = viewModel::attachPickedUri,
+                                    onRemoveAttachment = viewModel::removePendingAttachment,
                                     onSendPrompt = viewModel::sendPromptDraft,
+                                    onRegenerate = viewModel::regenerateLastResponse,
+                                    onRunAutomation = viewModel::runWorkspaceAutomation,
+                                    onClearAutomationReport = viewModel::clearAutomationReport,
+                                    onQuickAddTask = { title ->
+                                        viewModel.addTask(title, "AI", TaskPriority.MEDIUM)
+                                    },
+                                    onQuickAddNote = viewModel::addNote,
+                                    onQuickAddScript = { title, body ->
+                                        viewModel.saveCreatorScript(null, title, "Short", "", body, "", "#Shorts", "")
+                                    },
+                                    onOpenInDevLab = viewModel::sendCodeToDevLab,
                                     onChangeLanguage = viewModel::setLanguage,
                                     onOpenSettings = viewModel::openSettings,
                                     onShowMessage = showSnackbar,
@@ -356,6 +378,11 @@ private fun NexoraWorkspaceShell(
                                     onToggleChapter = viewModel::toggleChapterCompleted,
                                     onAddTimetableSlot = viewModel::addTimetableSlot,
                                     onDeleteTimetableSlot = viewModel::deleteTimetableSlot,
+                                    onExplainTopic = viewModel::explainStudyTopic,
+                                    onGenerateAiQuiz = viewModel::generateAiStudyQuiz,
+                                    onGenerateAiFlashcards = viewModel::generateAiStudyFlashcards,
+                                    onClearAiOutputs = viewModel::clearStudyAiOutputs,
+                                    onSaveExplanationToNotes = viewModel::addNote,
                                     modifier = contentModifier
                                 )
                                 NexoraTab.STUDIO -> CreatorStudioScreen(
@@ -367,8 +394,12 @@ private fun NexoraWorkspaceShell(
                                     onDeleteIdea = viewModel::deleteCreatorIdea,
                                     onSaveScript = viewModel::saveCreatorScript,
                                     onDeleteScript = viewModel::deleteCreatorScript,
+                                    onGenerateAiIdeas = viewModel::generateAiCreatorIdeas,
+                                    onGenerateAiFullScript = viewModel::generateAiFullScript,
                                     onSetYouTubeConnecting = viewModel::setYouTubeConnecting,
                                     onYouTubeAuthorized = viewModel::onYouTubeAuthorized,
+                                    onConnectYouTubeWithApiKey = viewModel::connectYouTubeWithApiKey,
+                                    onConnectYouTubeWithAccessToken = viewModel::connectYouTubeWithAccessToken,
                                     onYouTubeError = viewModel::setYouTubeError,
                                     onDisconnectYouTube = viewModel::disconnectYouTube,
                                     onApproveAndUploadVideo = viewModel::approveAndUploadVideo,
@@ -392,8 +423,12 @@ private fun NexoraWorkspaceShell(
                                     onDeleteNote = viewModel::deleteNote,
                                     onUpdateDevCode = viewModel::updateDevCode,
                                     onFormatDevCode = viewModel::formatDevCode,
+                                    onAssistDevCode = viewModel::assistDevLabCode,
+                                    onSetDevRunJs = viewModel::setDevRunJsEnabled,
                                     onSelectAspectRatio = viewModel::selectAspectRatio,
                                     onAddCreativeAsset = viewModel::addCreativeAsset,
+                                    onGenerateAiImage = viewModel::generateCreativeAiImage,
+                                    onClearImageGenError = viewModel::clearImageGenError,
                                     onRemoveCreativeAsset = viewModel::removeCreativeAsset,
                                     modifier = contentModifier
                                 )

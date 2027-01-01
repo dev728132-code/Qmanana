@@ -165,8 +165,8 @@ fun ProfileScreen(
             NexoraCard(contentPadding = 14.dp) {
                 RoadmapRow("Stage 1 · Foundation & Design System", "Complete", completed = true)
                 RoadmapRow("Stage 2 · Google Auth & Cloud Firestore Sync", "Complete", completed = true)
-                RoadmapRow("Stage 3 · YouTube OAuth & Upload Pipeline", "Active now", completed = true)
-                RoadmapRow("Stage 4 · Live AI, Voice & Image Providers", "Next step", completed = false)
+                RoadmapRow("Stage 3 · YouTube OAuth & Upload Pipeline", "Complete", completed = true)
+                RoadmapRow("Stage 4 · Live AI, Voice, Files & Automation", "Active now", completed = true)
             }
         }
 

@@ -1,5 +1,12 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,22 +26,31 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -47,6 +63,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -80,40 +98,101 @@ fun AiAssistantScreen(
     onSelectChat: (String) -> Unit,
     onRenameChat: (String, String) -> Unit,
     onDeleteChat: (String) -> Unit,
+    onAttachUri: (Uri, Boolean) -> Unit,
+    onRemoveAttachment: (String) -> Unit,
     onSendPrompt: (String) -> Unit,
+    onRegenerate: () -> Unit,
+    onRunAutomation: (String) -> Unit,
+    onClearAutomationReport: () -> Unit,
+    onQuickAddTask: (String) -> Unit,
+    onQuickAddNote: (String, String) -> Unit,
+    onQuickAddScript: (String, String) -> Unit,
+    onOpenInDevLab: (String) -> Unit,
     onChangeLanguage: (AppLanguage) -> Unit,
     onOpenSettings: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val listState = rememberLazyListState()
+
     var promptText by remember { mutableStateOf("") }
     var showHistorySheet by remember { mutableStateOf(false) }
     var showSetupDialog by remember { mutableStateOf(false) }
+    var showAutomateDialog by remember { mutableStateOf(false) }
+    var automateGoalText by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<ChatConversation?>(null) }
     var renameInput by remember { mutableStateOf("") }
 
-    val providerStatus = remember(state.aiProvider, state.selectedModelLabel) {
-        gateway.getStatus(state.aiProvider, state.selectedModelLabel)
+    val providerStatus = remember(
+        state.aiProvider,
+        state.selectedModelLabel,
+        state.providerConfigs,
+        state.localEndpointUrl
+    ) {
+        gateway.getStatus(
+            option = state.aiProvider,
+            modelLabel = state.selectedModelLabel,
+            configs = state.providerConfigs,
+            endpointUrl = state.localEndpointUrl
+        )
     }
     val activeConvo = state.conversations.firstOrNull { it.id == state.activeConversationId }
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onAttachUri(uri, true)
+        }
+    }
+
+    val filePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onAttachUri(uri, false)
+        }
+    }
+
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                promptText = if (promptText.isBlank()) spoken else "${promptText.trim()} $spoken"
+            }
+        }
+    }
+
+    LaunchedEffect(activeConvo?.messages?.size, state.streamingDraftText, state.isAiStreaming) {
+        val total = (activeConvo?.messages?.size ?: 0) + (if (state.isAiStreaming) 1 else 0)
+        if (total > 0) {
+            listState.animateScrollToItem((total - 1).coerceAtLeast(0))
+        }
+    }
 
     val starterPrompts = remember(state.language) {
         when (state.language) {
             AppLanguage.HINDI -> listOf(
-                "द्विघात समीकरण को सरल भाषा में समझाएं",
-                "YouTube Short के लिए 3 आइडिया लिखें",
-                "आज का 2 घंटे का स्टडी प्लान बनाएं"
+                "द्विघात समीकरण को सरल भाषा में उदाहरण सहित समझाएं",
+                "YouTube Short के लिए 3 वायरल हुक और स्क्रिप्ट लिखें",
+                "आज का 2 घंटे का फोकस्ड स्टडी प्लान बनाएं"
             )
             AppLanguage.HINGLISH -> listOf(
                 "Quadratic equations simple Hinglish mein samjhao",
-                "Ek tech Short ke liye catchy hook likho",
-                "Class 10 Science revision plan banao"
+                "Ek tech Short ke liye catchy hook aur full script likho",
+                "Class 10 Science ka 7-day revision plan banao"
             )
             AppLanguage.ENGLISH -> listOf(
-                "Explain Ohm's Law step by step with an example",
-                "Outline a 60-second educational YouTube Short",
-                "Review my HTML card layout for accessibility"
+                "Explain Ohm's Law step by step with a real-life example",
+                "Write a 60-second educational YouTube Short script with hook",
+                "Generate a dark responsive HTML pricing card for Dev Lab"
             )
         }
     }
@@ -150,7 +229,10 @@ fun AiAssistantScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             StatusPill(
-                                label = if (providerStatus is AiProviderStatus.Ready) "CONNECTED" else "DISCONNECTED",
+                                label = when (providerStatus) {
+                                    is AiProviderStatus.Ready -> "LIVE · ${providerStatus.providerLabel.uppercase()}"
+                                    is AiProviderStatus.Disconnected -> "SETUP NEEDED"
+                                },
                                 dotColor = if (providerStatus is AiProviderStatus.Ready)
                                     NexoraThemeExtras.colors.success else NexoraThemeExtras.colors.warning
                             )
@@ -158,6 +240,21 @@ fun AiAssistantScreen(
                                 text = state.language.shortCode,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = NexoraThemeExtras.colors.textMuted
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { showAutomateDialog = true },
+                        enabled = !state.isAutomating,
+                        modifier = Modifier.testTag("ai_automate_button")
+                    ) {
+                        if (state.isAutomating) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoFixHigh,
+                                contentDescription = "Automate workspace from goal",
+                                tint = NexoraThemeExtras.colors.accentCyan
                             )
                         }
                     }
@@ -184,10 +281,10 @@ fun AiAssistantScreen(
                     item {
                         FilterChip(
                             selected = false,
-                            onClick = { showSetupDialog = true },
+                            onClick = onOpenSettings,
                             label = {
                                 Text(
-                                    "Model: ${state.aiProvider.label.take(18)}",
+                                    "${state.aiProvider.stageTag}: ${state.selectedModelLabel.take(18)}",
                                     style = MaterialTheme.typography.labelMedium
                                 )
                             }
@@ -199,6 +296,7 @@ fun AiAssistantScreen(
 
         // Chat Feed
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
@@ -206,34 +304,69 @@ fun AiAssistantScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (providerStatus is AiProviderStatus.Disconnected) {
-                item {
+                item(key = "disconnected_banner") {
                     DisconnectedBanner(
-                        title = "No AI provider connected",
+                        title = "AI setup required",
                         body = providerStatus.reason,
-                        actionLabel = "Setup guide",
-                        onAction = { showSetupDialog = true }
+                        actionLabel = "Configure AI Keys",
+                        onAction = onOpenSettings
                     )
                 }
             }
 
-            if (activeConvo == null || activeConvo.messages.isEmpty()) {
-                item {
+            state.lastAutomationReport?.let { report ->
+                item(key = "automation_report") {
+                    NexoraCard(
+                        borderColor = NexoraThemeExtras.colors.success,
+                        contentPadding = 14.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            StatusPill(label = "WORKSPACE AUTOMATED", dotColor = NexoraThemeExtras.colors.success)
+                            TextButton(onClick = onClearAutomationReport) { Text("Dismiss") }
+                        }
+                        Text(report.summary, style = MaterialTheme.typography.bodyMedium)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val counts = buildList {
+                            if (report.createdTasks > 0) add("${report.createdTasks} tasks")
+                            if (report.createdHabits > 0) add("${report.createdHabits} habits")
+                            if (report.createdNotes > 0) add("${report.createdNotes} notes")
+                            if (report.createdSlots > 0) add("${report.createdSlots} schedule slots")
+                            if (report.createdIdeas > 0) add("${report.createdIdeas} video ideas")
+                            if (report.createdScripts > 0) add("${report.createdScripts} scripts")
+                        }.joinToString(" · ")
+                        if (counts.isNotBlank()) {
+                            Text(
+                                text = "Created & saved: $counts",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NexoraThemeExtras.colors.accentCyan
+                            )
+                        }
+                    }
+                }
+            }
+
+            if ((activeConvo == null || activeConvo.messages.isEmpty()) && !state.isAiStreaming) {
+                item(key = "empty_orb") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 24.dp),
+                            .padding(vertical = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         NexoraAiOrb(size = 86.dp)
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = "Start a prompt draft",
+                            text = "Ask NEXORA AI Anything",
                             style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Drafts save locally in your history. Live streaming responses activate once a provider is configured in Stage 4.",
+                            text = "Attach photos, PDFs, code files, or tap Automate to auto-create tasks, study schedules, notes & scripts.",
                             style = MaterialTheme.typography.bodySmall,
                             color = NexoraThemeExtras.colors.textSecondary
                         )
@@ -261,14 +394,18 @@ fun AiAssistantScreen(
                     }
                 }
             } else {
-                items(activeConvo.messages, key = { it.id }) { msg ->
+                val messages = activeConvo?.messages.orEmpty()
+                val lastAiIndex = messages.indexOfLast { it.role != "user" }
+                items(messages, key = { it.id }) { msg ->
                     val isUser = msg.role == "user"
+                    val isAssistant = msg.role == "assistant"
+                    val isLastAi = messages.indexOf(msg) == lastAiIndex
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
                     ) {
                         Surface(
-                            modifier = Modifier.widthIn(max = 310.dp),
+                            modifier = Modifier.widthIn(max = 330.dp),
                             shape = RoundedCornerShape(
                                 topStart = 18.dp,
                                 topEnd = 18.dp,
@@ -279,34 +416,112 @@ fun AiAssistantScreen(
                             else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(
                                 1.dp,
-                                if (isUser) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                                else NexoraThemeExtras.colors.warning.copy(alpha = 0.35f)
+                                when {
+                                    isUser -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                                    isAssistant -> NexoraThemeExtras.colors.accentBlue.copy(alpha = 0.35f)
+                                    else -> NexoraThemeExtras.colors.warning.copy(alpha = 0.38f)
+                                }
                             )
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 if (!isUser) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(
-                                            imageVector = Icons.Outlined.CloudOff,
+                                            imageVector = if (isAssistant) Icons.Outlined.AutoAwesome else Icons.Outlined.CloudOff,
                                             contentDescription = null,
-                                            tint = NexoraThemeExtras.colors.warning,
+                                            tint = if (isAssistant) NexoraThemeExtras.colors.accentCyan else NexoraThemeExtras.colors.warning,
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = "System Status",
+                                            text = if (isAssistant) "NEXORA AI" else "Connection Notice",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = NexoraThemeExtras.colors.warning
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isAssistant) NexoraThemeExtras.colors.accentCyan else NexoraThemeExtras.colors.warning
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(6.dp))
+                                }
+                                if (msg.attachmentSummary.isNotBlank()) {
+                                    Text(
+                                        text = "Attached: ${msg.attachmentSummary}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = NexoraThemeExtras.colors.accentViolet,
+                                        modifier = Modifier.padding(bottom = 4.dp)
+                                    )
                                 }
                                 Text(
                                     text = msg.text,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                if (isAssistant) {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(bottom = 4.dp)
+                                    ) {
+                                        item {
+                                            FilterChip(
+                                                selected = false,
+                                                onClick = {
+                                                    val line = msg.text.lineSequence().firstOrNull { it.isNotBlank() }
+                                                        ?.replace(Regex("^[#*\\-•\\s]+"), "")
+                                                        ?.take(80) ?: "AI Task"
+                                                    onQuickAddTask(line)
+                                                },
+                                                leadingIcon = {
+                                                    Icon(Icons.Outlined.TaskAlt, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                },
+                                                label = { Text("+ Task", style = MaterialTheme.typography.labelSmall) }
+                                            )
+                                        }
+                                        item {
+                                            FilterChip(
+                                                selected = false,
+                                                onClick = {
+                                                    val title = activeConvo?.title?.take(48) ?: "AI Note"
+                                                    onQuickAddNote(title, msg.text)
+                                                },
+                                                leadingIcon = {
+                                                    Icon(Icons.Outlined.NoteAdd, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                },
+                                                label = { Text("+ Note", style = MaterialTheme.typography.labelSmall) }
+                                            )
+                                        }
+                                        item {
+                                            FilterChip(
+                                                selected = false,
+                                                onClick = {
+                                                    val title = msg.text.lineSequence().firstOrNull { it.isNotBlank() }
+                                                        ?.replace(Regex("^[#*\\s]+"), "")
+                                                        ?.take(70) ?: "AI Script"
+                                                    onQuickAddScript(title, msg.text)
+                                                },
+                                                leadingIcon = {
+                                                    Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                },
+                                                label = { Text("+ Script", style = MaterialTheme.typography.labelSmall) }
+                                            )
+                                        }
+                                        if ("<" in msg.text || "```html" in msg.text.lowercase()) {
+                                            item {
+                                                FilterChip(
+                                                    selected = false,
+                                                    onClick = {
+                                                        onOpenInDevLab(extractHtmlOrSnippet(msg.text))
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Outlined.Code, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                    },
+                                                    label = { Text("Dev Lab", style = MaterialTheme.typography.labelSmall) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -331,13 +546,16 @@ fun AiAssistantScreen(
                                                 tint = NexoraThemeExtras.colors.textSecondary
                                             )
                                         }
-                                        if (!isUser) {
-                                            IconButton(onClick = { showSetupDialog = true }) {
+                                        if (!isUser && isLastAi) {
+                                            IconButton(
+                                                onClick = onRegenerate,
+                                                enabled = !state.isAiStreaming
+                                            ) {
                                                 Icon(
                                                     imageVector = Icons.Outlined.Refresh,
-                                                    contentDescription = "Connect provider to regenerate",
+                                                    contentDescription = "Regenerate reply",
                                                     modifier = Modifier.size(16.dp),
-                                                    tint = NexoraThemeExtras.colors.textSecondary
+                                                    tint = NexoraThemeExtras.colors.accentBlue
                                                 )
                                             }
                                         }
@@ -347,77 +565,241 @@ fun AiAssistantScreen(
                         }
                     }
                 }
+
+                if (state.isAiStreaming) {
+                    item(key = "streaming_bubble") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Start
+                        ) {
+                            Surface(
+                                modifier = Modifier.widthIn(max = 330.dp),
+                                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, NexoraThemeExtras.colors.accentCyan.copy(alpha = 0.45f))
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "NEXORA AI · streaming live",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NexoraThemeExtras.colors.accentCyan
+                                        )
+                                    }
+                                    if (state.streamingDraftText.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = state.streamingDraftText,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        // Composer
+        // Composer + Pending Attachments
         Surface(
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(0.5.dp, NexoraThemeExtras.colors.cardBorderSubtle)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = { onShowMessage("Image vision connects in Stage 4 with a multimodal provider.") }
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Image,
-                        contentDescription = "Attach image (Stage 4)",
-                        tint = NexoraThemeExtras.colors.textSecondary
-                    )
-                }
-                OutlinedTextField(
-                    value = promptText,
-                    onValueChange = { promptText = it },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("ai_prompt_input"),
-                    placeholder = { Text("Save a prompt draft...") },
-                    maxLines = 4,
-                    shape = RoundedCornerShape(22.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = NexoraThemeExtras.colors.cardBorder
-                    )
-                )
-                IconButton(
-                    onClick = { onShowMessage("Voice input connects in Stage 4.") }
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Mic,
-                        contentDescription = "Voice input (Stage 4)",
-                        tint = NexoraThemeExtras.colors.textSecondary
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (promptText.isNotBlank()) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.surfaceVariant
-                        )
-                        .clickable(enabled = promptText.isNotBlank()) {
-                            onSendPrompt(promptText)
-                            promptText = ""
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (state.pendingAttachments.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(state.pendingAttachments, key = { it.id }) { att ->
+                            FilterChip(
+                                selected = true,
+                                onClick = { onRemoveAttachment(att.id) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (att.isImage) Icons.Outlined.Image else Icons.Outlined.AttachFile,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "Remove ${att.displayName}",
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        att.displayName.take(22),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                }
+                            )
                         }
-                        .testTag("ai_send_button"),
-                    contentAlignment = Alignment.Center
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.Send,
-                        contentDescription = "Save prompt draft",
-                        tint = if (promptText.isNotBlank()) MaterialTheme.colorScheme.onPrimary
-                        else NexoraThemeExtras.colors.textMuted,
-                        modifier = Modifier.size(20.dp)
+                    IconButton(
+                        onClick = {
+                            imagePickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        enabled = !state.isAiStreaming,
+                        modifier = Modifier.testTag("ai_attach_image_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Image,
+                            contentDescription = "Attach photo",
+                            tint = NexoraThemeExtras.colors.textSecondary
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            filePickerLauncher.launch(arrayOf("*/*"))
+                        },
+                        enabled = !state.isAiStreaming,
+                        modifier = Modifier.testTag("ai_attach_file_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AttachFile,
+                            contentDescription = "Attach document or code file",
+                            tint = NexoraThemeExtras.colors.textSecondary
+                        )
+                    }
+                    OutlinedTextField(
+                        value = promptText,
+                        onValueChange = { promptText = it },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_prompt_input"),
+                        placeholder = { Text("Ask AI, attach files, or prompt...") },
+                        maxLines = 4,
+                        shape = RoundedCornerShape(22.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = NexoraThemeExtras.colors.cardBorder
+                        )
                     )
+                    IconButton(
+                        onClick = {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to NEXORA AI")
+                            }
+                            if (intent.resolveActivity(context.packageManager) != null) {
+                                runCatching { voiceLauncher.launch(intent) }
+                                    .onFailure { onShowMessage("Voice input unavailable on this device.") }
+                            } else {
+                                onShowMessage("Speech recognition is not installed on this device.")
+                            }
+                        },
+                        enabled = !state.isAiStreaming,
+                        modifier = Modifier.testTag("ai_voice_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Mic,
+                            contentDescription = "Voice input",
+                            tint = NexoraThemeExtras.colors.textSecondary
+                        )
+                    }
+                    val canSend = !state.isAiStreaming && (promptText.isNotBlank() || state.pendingAttachments.isNotEmpty())
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (canSend) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceVariant
+                            )
+                            .clickable(enabled = canSend) {
+                                val outgoing = promptText.ifBlank { "Please analyze the attached file(s)." }
+                                onSendPrompt(outgoing)
+                                promptText = ""
+                            }
+                            .testTag("ai_send_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (state.isAiStreaming) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Send,
+                                contentDescription = "Send prompt to AI",
+                                tint = if (canSend) MaterialTheme.colorScheme.onPrimary
+                                else NexoraThemeExtras.colors.textMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+
+    if (showAutomateDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!state.isAutomating) showAutomateDialog = false },
+            title = { Text("Automate Workspace with AI") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Describe a study goal, creator week, or project. NEXORA AI will automatically create and save Tasks, Habits, Notes, Study Schedule slots, and Creator Ideas/Scripts.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NexoraThemeExtras.colors.textSecondary
+                    )
+                    if (state.pendingAttachments.isNotEmpty()) {
+                        Text(
+                            "Includes ${state.pendingAttachments.size} attached file(s).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NexoraThemeExtras.colors.accentCyan
+                        )
+                    }
+                    OutlinedTextField(
+                        value = automateGoalText,
+                        onValueChange = { automateGoalText = it },
+                        label = { Text("Your goal") },
+                        placeholder = { Text("e.g., Prepare Class 10 Physics exam & 3 YouTube Shorts") },
+                        minLines = 2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("automate_goal_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val goal = automateGoalText.trim()
+                        if (goal.isNotEmpty()) {
+                            onRunAutomation(goal)
+                            automateGoalText = ""
+                            showAutomateDialog = false
+                        }
+                    },
+                    enabled = automateGoalText.isNotBlank() && !state.isAutomating
+                ) {
+                    Text("Automate Now")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAutomateDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 
     if (showHistorySheet) {
@@ -507,7 +889,7 @@ fun AiAssistantScreen(
     if (showSetupDialog && providerStatus is AiProviderStatus.Disconnected) {
         AlertDialog(
             onDismissRequest = { showSetupDialog = false },
-            title = { Text("Connect an AI Provider") },
+            title = { Text("Configure AI Provider") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(providerStatus.reason, style = MaterialTheme.typography.bodySmall)
@@ -558,4 +940,13 @@ fun AiAssistantScreen(
             }
         )
     }
+}
+
+private fun extractHtmlOrSnippet(raw: String): String {
+    val htmlFence = Regex("```(?:html)?\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+    val match = htmlFence.find(raw)
+    if (match != null) {
+        return match.groupValues[1].trim()
+    }
+    return raw.trim()
 }

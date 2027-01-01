@@ -781,7 +781,8 @@ class NexoraCloudRepository(
         modelLabel: String,
         languageCode: String,
         timeLabel: String,
-        shouldUpdateTitle: Boolean
+        shouldUpdateTitle: Boolean,
+        replyRole: String = "system_notice"
     ): Result<String> = try {
         val uid = requireUserId(userId)
         val convoRef = if (conversationId.isNullOrBlank()) {
@@ -827,13 +828,14 @@ class NexoraCloudRepository(
             )
         )
 
+        val safeReplyRole = if (replyRole == "assistant") "assistant" else "system_notice"
         val noticeRef = convoRef.collection("messages").document()
         batch.set(
             noticeRef,
             mapOf(
                 "userId" to uid,
-                "role" to "system_notice",
-                "text" to noticeText.take(8000),
+                "role" to safeReplyRole,
+                "text" to noticeText.take(15000),
                 "timestampLabel" to timeLabel.take(40),
                 "createdAt" to FieldValue.serverTimestamp()
             )

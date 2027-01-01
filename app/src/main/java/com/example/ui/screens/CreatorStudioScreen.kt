@@ -20,21 +20,26 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,8 +79,12 @@ fun CreatorStudioScreen(
     onDeleteIdea: (String) -> Unit,
     onSaveScript: (String?, String, String, String, String, String, String, String) -> Unit,
     onDeleteScript: (String) -> Unit,
+    onGenerateAiIdeas: (String, String) -> Unit,
+    onGenerateAiFullScript: (String, String, (CreatorScript) -> Unit) -> Unit,
     onSetYouTubeConnecting: (Boolean) -> Unit,
     onYouTubeAuthorized: (String) -> Unit,
+    onConnectYouTubeWithApiKey: (String, String) -> Unit,
+    onConnectYouTubeWithAccessToken: (String) -> Unit,
     onYouTubeError: (String?) -> Unit,
     onDisconnectYouTube: (Context) -> Unit,
     onApproveAndUploadVideo: (Context, Uri, String, String, String, String, Boolean) -> Unit,
@@ -89,6 +98,7 @@ fun CreatorStudioScreen(
     var showScriptDialog by remember { mutableStateOf(false) }
     var editingIdea by remember { mutableStateOf<CreatorIdea?>(null) }
     var showIdeaDialog by remember { mutableStateOf(false) }
+    var showAiScriptDialog by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
         Box(
@@ -121,7 +131,7 @@ fun CreatorStudioScreen(
                     .padding(16.dp)
             ) {
                 StatusPill(
-                    label = "STAGE 3 · CREATOR STUDIO",
+                    label = "CREATOR STUDIO · LIVE AI & YOUTUBE",
                     dotColor = NexoraThemeExtras.colors.accentCyan
                 )
                 Spacer(modifier = Modifier.height(6.dp))
@@ -156,6 +166,7 @@ fun CreatorStudioScreen(
                     editingIdea = null
                     showIdeaDialog = true
                 },
+                onGenerateAiIdeas = onGenerateAiIdeas,
                 onEdit = { idea ->
                     editingIdea = idea
                     showIdeaDialog = true
@@ -182,6 +193,7 @@ fun CreatorStudioScreen(
                     editingScript = null
                     showScriptDialog = true
                 },
+                onOpenAiScript = { showAiScriptDialog = true },
                 onEdit = {
                     editingScript = it
                     showScriptDialog = true
@@ -201,6 +213,8 @@ fun CreatorStudioScreen(
                 state = state,
                 onSetConnecting = onSetYouTubeConnecting,
                 onYouTubeAuthorized = onYouTubeAuthorized,
+                onConnectWithApiKey = onConnectYouTubeWithApiKey,
+                onConnectWithAccessToken = onConnectYouTubeWithAccessToken,
                 onYouTubeError = onYouTubeError,
                 onDisconnectYouTube = onDisconnectYouTube,
                 onApproveAndUpload = onApproveAndUploadVideo,
@@ -225,6 +239,55 @@ fun CreatorStudioScreen(
         )
     }
 
+    if (showAiScriptDialog) {
+        var topic by remember { mutableStateOf("") }
+        var format by remember { mutableStateOf("Short") }
+        AlertDialog(
+            onDismissRequest = { if (!state.isAssistingCreator) showAiScriptDialog = false },
+            title = { Text("Write Full Script with AI") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = topic,
+                        onValueChange = { topic = it },
+                        label = { Text("Video topic") },
+                        placeholder = { Text("e.g., 3 AI study hacks that actually work") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Short", "Long Video").forEach { f ->
+                            FilterChip(selected = format == f, onClick = { format = f }, label = { Text(f) })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onGenerateAiFullScript(topic.trim(), format) { generated ->
+                            editingScript = generated
+                            showAiScriptDialog = false
+                            showScriptDialog = true
+                        }
+                    },
+                    enabled = topic.isNotBlank() && !state.isAssistingCreator
+                ) {
+                    if (state.isAssistingCreator) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Writing...")
+                    } else {
+                        Text("Generate Script")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAiScriptDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     if (showScriptDialog) {
         val seed = editingScript
         ScriptEditorDialog(
@@ -243,12 +306,15 @@ fun CreatorStudioScreen(
 private fun IdeasTab(
     state: NexoraUiState,
     onOpenAdd: () -> Unit,
+    onGenerateAiIdeas: (String, String) -> Unit,
     onEdit: (CreatorIdea) -> Unit,
     onConvertToScript: (CreatorIdea) -> Unit,
     onCycleStatus: (String) -> Unit,
     onDelete: (String) -> Unit
 ) {
     var formatFilter by remember { mutableStateOf("All") }
+    var aiNiche by remember { mutableStateOf("") }
+    var aiFormat by remember { mutableStateOf("Short") }
     val filteredIdeas = remember(state.creatorIdeas, formatFilter) {
         if (formatFilter == "All") state.creatorIdeas
         else state.creatorIdeas.filter { it.format == formatFilter }
@@ -259,6 +325,50 @@ private fun IdeasTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            NexoraCard(
+                borderColor = NexoraThemeExtras.colors.accentCyan.copy(alpha = 0.45f),
+                contentPadding = 14.dp
+            ) {
+                Text("AI Video Idea Generator", style = MaterialTheme.typography.titleSmall)
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = aiNiche,
+                    onValueChange = { aiNiche = it },
+                    label = { Text("Channel niche or topic") },
+                    placeholder = { Text("e.g., Android coding, Class 10 Science, AI tools") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("studio_ai_niche_input")
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Short", "Long Video").forEach { f ->
+                            FilterChip(selected = aiFormat == f, onClick = { aiFormat = f }, label = { Text(f) })
+                        }
+                    }
+                    Button(
+                        onClick = { onGenerateAiIdeas(aiNiche.trim(), aiFormat) },
+                        enabled = aiNiche.isNotBlank() && !state.isAssistingCreator,
+                        modifier = Modifier.testTag("studio_ai_ideas_button")
+                    ) {
+                        if (state.isAssistingCreator) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        } else {
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Generate 4")
+                        }
+                    }
+                }
+            }
+        }
         item {
             SectionHeader(
                 title = "Video & Shorts Pipeline",
@@ -281,7 +391,7 @@ private fun IdeasTab(
             item {
                 NexoraCard {
                     Text(
-                        "No projects in this view yet. Add a Long Video or Short idea to start planning.",
+                        "No projects in this view yet. Add an idea manually or generate 4 ideas with AI above.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = NexoraThemeExtras.colors.textSecondary
                     )
@@ -374,6 +484,7 @@ private fun IdeasTab(
 private fun ScriptsTab(
     state: NexoraUiState,
     onNew: () -> Unit,
+    onOpenAiScript: () -> Unit,
     onEdit: (CreatorScript) -> Unit,
     onDelete: (String) -> Unit,
     onShowMessage: (String) -> Unit
@@ -392,6 +503,24 @@ private fun ScriptsTab(
                 actionLabel = "+ New",
                 onAction = onNew
             )
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(
+                onClick = onOpenAiScript,
+                enabled = !state.isAssistingCreator,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("studio_ai_script_button")
+            ) {
+                if (state.isAssistingCreator) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Writing Full Script...")
+                } else {
+                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Write Full Script with AI")
+                }
+            }
         }
         items(state.creatorScripts, key = { it.id }) { script ->
             val wordCount = "${script.hook} ${script.body}".split(Regex("\\s+")).count { it.isNotBlank() }
@@ -488,7 +617,7 @@ private fun ScriptsTab(
             }
         }
         item {
-            Button(
+            OutlinedButton(
                 onClick = onNew,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -496,7 +625,7 @@ private fun ScriptsTab(
             ) {
                 Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Create New Script Draft")
+                Text("Create Manual Script Draft")
             }
         }
     }

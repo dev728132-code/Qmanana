@@ -1,35 +1,115 @@
 package com.example.data
 
 import android.content.Context
+import com.google.firebase.FirebaseApp
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Device-local persistence for Stage 1 workspace state.
- * Uses Android SharedPreferences + org.json so tasks, notes, scripts,
- * conversations, study progress, and preferences survive restarts offline.
+ * Device-local persistence for workspace state and per-provider AI credentials.
+ * API keys and personal tokens stay strictly on-device in MODE_PRIVATE SharedPreferences.
  */
-class NexoraLocalStore(context: Context) {
+class NexoraLocalStore(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("nexora_ai_stage1_store", Context.MODE_PRIVATE)
+    private val secretsPrefs = context.getSharedPreferences("nexora_ai_provider_creds", Context.MODE_PRIVATE)
+
+    fun loadProviderConfigs(): Map<AiProviderOption, AiProviderConfig> {
+        val raw = secretsPrefs.getString("provider_configs_json", null)
+        val parsed = mutableMapOf<AiProviderOption, AiProviderConfig>()
+        if (!raw.isNullOrBlank()) {
+            runCatching {
+                val obj = JSONObject(raw)
+                AiProviderOption.entries.forEach { option ->
+                    val entry = obj.optJSONObject(option.id)
+                    if (entry != null) {
+                        val lastOk = if (entry.has("lastTestedOk") && !entry.isNull("lastTestedOk")) {
+                            entry.optBoolean("lastTestedOk")
+                        } else null
+                        parsed[option] = AiProviderConfig(
+                            apiKey = entry.optString("apiKey", ""),
+                            baseUrl = entry.optString("baseUrl", option.defaultBaseUrl),
+                            modelName = entry.optString("modelName", option.defaultModel),
+                            lastTestMessage = entry.optString("lastTestMessage", ""),
+                            lastTestedOk = lastOk
+                        )
+                    }
+                }
+            }
+        }
+        AiProviderOption.entries.forEach { option ->
+            if (!parsed.containsKey(option)) {
+                parsed[option] = AiProviderConfig(
+                    baseUrl = option.defaultBaseUrl,
+                    modelName = option.defaultModel
+                )
+            }
+        }
+        return parsed
+    }
+
+    fun saveProviderConfig(option: AiProviderOption, config: AiProviderConfig): Map<AiProviderOption, AiProviderConfig> {
+        val current = loadProviderConfigs().toMutableMap()
+        current[option] = config.copy(
+            apiKey = config.apiKey.trim(),
+            baseUrl = config.baseUrl.trim(),
+            modelName = config.modelName.trim().ifBlank { option.defaultModel }
+        )
+        val root = JSONObject()
+        current.forEach { (opt, cfg) ->
+            root.put(opt.id, JSONObject().apply {
+                put("apiKey", cfg.apiKey)
+                put("baseUrl", cfg.baseUrl)
+                put("modelName", cfg.modelName)
+                put("lastTestMessage", cfg.lastTestMessage)
+                if (cfg.lastTestedOk != null) {
+                    put("lastTestedOk", cfg.lastTestedOk)
+                }
+            })
+        }
+        secretsPrefs.edit().putString("provider_configs_json", root.toString()).commit()
+        return current
+    }
+
+    fun loadYouTubeApiKey(): String = secretsPrefs.getString("yt_api_key", "") ?: ""
+    fun loadYouTubeChannelQuery(): String = secretsPrefs.getString("yt_channel_query", "") ?: ""
+
+    fun saveYouTubeQuickConfig(apiKey: String, channelQuery: String) {
+        secretsPrefs.edit()
+            .putString("yt_api_key", apiKey.trim())
+            .putString("yt_channel_query", channelQuery.trim())
+            .commit()
+    }
 
     fun loadState(): NexoraUiState {
+        val hasFirebase = FirebaseApp.getApps(context).isNotEmpty()
         val isDark = prefs.getBoolean("is_dark_theme", true)
         val langName = prefs.getString("language", AppLanguage.ENGLISH.name) ?: AppLanguage.ENGLISH.name
         val language = AppLanguage.entries.firstOrNull { it.name == langName } ?: AppLanguage.ENGLISH
         val notifications = prefs.getBoolean("notifications", true)
-        val providerId = prefs.getString("ai_provider", AiProviderOption.NONE.id) ?: AiProviderOption.NONE.id
-        val provider = AiProviderOption.entries.firstOrNull { it.id == providerId } ?: AiProviderOption.NONE
-        val modelLabel = prefs.getString("model_label", "Unconfigured (Stage 4)") ?: "Unconfigured (Stage 4)"
-        val endpoint = prefs.getString("local_endpoint", "") ?: ""
+
+        val defaultProvider = if (hasFirebase) AiProviderOption.GEMINI_AI_LOGIC else AiProviderOption.GEMINI_API_KEY
+        val savedProviderId = prefs.getString("ai_provider", null)
+        val provider = when {
+            savedProviderId == null -> defaultProvider
+            savedProviderId == AiProviderOption.NONE.id && hasFirebase && !prefs.getBoolean("explicit_ai_off", false) ->
+                AiProviderOption.GEMINI_AI_LOGIC
+            else -> AiProviderOption.entries.firstOrNull { it.id == savedProviderId } ?: defaultProvider
+        }
+        val configs = loadProviderConfigs()
+        val activeCfg = configs[provider]
+        val defaultModel = activeCfg?.modelName?.ifBlank { provider.defaultModel } ?: provider.defaultModel
+        val modelLabel = prefs.getString("model_label", null)?.takeIf {
+            it.isNotBlank() && !it.contains("Stage 4", ignoreCase = true)
+        } ?: defaultModel
+        val endpoint = prefs.getString("local_endpoint", "") ?: activeCfg?.baseUrl.orEmpty()
         val selectedClass = prefs.getInt("selected_class", 10)
         val selectedSubject = prefs.getString("selected_subject", "Mathematics") ?: "Mathematics"
         val aspectRatio = prefs.getString("aspect_ratio", "16:9") ?: "16:9"
         val devCode = prefs.getString("dev_code", DEFAULT_DEV_CODE) ?: DEFAULT_DEV_CODE
         val profile = UserProfile(
             displayName = prefs.getString("profile_name", "Explorer") ?: "Explorer",
-            email = prefs.getString("profile_email", "Local Stage 1 profile (sign-in in Stage 2)")
-                ?: "Local Stage 1 profile (sign-in in Stage 2)",
+            email = prefs.getString("profile_email", "Local workspace") ?: "Local workspace",
             roleLabel = prefs.getString("profile_role", "Student · Creator · Builder")
                 ?: "Student · Creator · Builder"
         )
@@ -54,6 +134,7 @@ class NexoraLocalStore(context: Context) {
             aiProvider = provider,
             selectedModelLabel = modelLabel,
             localEndpointUrl = endpoint,
+            providerConfigs = configs,
             profile = profile,
             tasks = tasks,
             habits = habits,
@@ -67,6 +148,8 @@ class NexoraLocalStore(context: Context) {
             timetableSlots = timetable,
             creatorScripts = scripts,
             creatorIdeas = ideas,
+            youtubeApiKeySaved = loadYouTubeApiKey(),
+            youtubeChannelQuerySaved = loadYouTubeChannelQuery(),
             creativeGallery = gallery,
             selectedAspectRatio = aspectRatio,
             devCodeHtml = devCode,
@@ -80,6 +163,7 @@ class NexoraLocalStore(context: Context) {
             .putString("language", state.language.name)
             .putBoolean("notifications", state.notificationsEnabled)
             .putString("ai_provider", state.aiProvider.id)
+            .putBoolean("explicit_ai_off", state.aiProvider == AiProviderOption.NONE)
             .putString("model_label", state.selectedModelLabel)
             .putString("local_endpoint", state.localEndpointUrl)
             .putInt("selected_class", state.selectedClassLevel)
@@ -100,11 +184,12 @@ class NexoraLocalStore(context: Context) {
             .putString("timetable_json", encodeTimetable(state.timetableSlots))
             .putString("activity_json", encodeActivity(state.activityLog))
             .putString("gallery_json", encodeGallery(state.creativeGallery))
-            .apply()
+            .commit()
     }
 
     fun clearAll() {
-        prefs.edit().clear().apply()
+        prefs.edit().clear().commit()
+        secretsPrefs.edit().clear().commit()
     }
 
     fun exportAsJson(state: NexoraUiState): String {

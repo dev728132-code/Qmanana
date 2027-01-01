@@ -20,17 +20,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,6 +73,11 @@ fun StudyMasterScreen(
     onToggleChapter: (String, String) -> Unit,
     onAddTimetableSlot: (String, String, String, String) -> Unit,
     onDeleteTimetableSlot: (String) -> Unit,
+    onExplainTopic: (String) -> Unit,
+    onGenerateAiQuiz: (String) -> Unit,
+    onGenerateAiFlashcards: (String) -> Unit,
+    onClearAiOutputs: () -> Unit,
+    onSaveExplanationToNotes: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val subjects = remember(state.selectedClassLevel) {
@@ -89,7 +97,7 @@ fun StudyMasterScreen(
                 Column {
                     Text("Study Master", style = MaterialTheme.typography.headlineMedium)
                     Text(
-                        "CBSE-aligned concept workspace · EN / HI / Hinglish ready",
+                        "CBSE Class 6–12 · Live AI Tutor, Quizzes & Flashcards",
                         style = MaterialTheme.typography.bodySmall,
                         color = NexoraThemeExtras.colors.textSecondary
                     )
@@ -133,9 +141,23 @@ fun StudyMasterScreen(
         }
 
         when (state.activeStudySubTab) {
-            0 -> ChaptersTab(state = state, onToggleChapter = onToggleChapter)
-            1 -> QuizTab(classLevel = state.selectedClassLevel, subject = state.selectedSubject)
-            2 -> FlashcardsTab(classLevel = state.selectedClassLevel, subject = state.selectedSubject)
+            0 -> ChaptersTab(
+                state = state,
+                onToggleChapter = onToggleChapter,
+                onExplainTopic = onExplainTopic,
+                onClearAiOutputs = onClearAiOutputs,
+                onSaveToNotes = onSaveExplanationToNotes
+            )
+            1 -> QuizTab(
+                state = state,
+                onGenerateAiQuiz = onGenerateAiQuiz,
+                onClearAiOutputs = onClearAiOutputs
+            )
+            2 -> FlashcardsTab(
+                state = state,
+                onGenerateAiFlashcards = onGenerateAiFlashcards,
+                onClearAiOutputs = onClearAiOutputs
+            )
             else -> TimetableTab(
                 state = state,
                 onOpenAdd = { showAddSlotDialog = true },
@@ -177,12 +199,16 @@ fun StudyMasterScreen(
 @Composable
 private fun ChaptersTab(
     state: NexoraUiState,
-    onToggleChapter: (String, String) -> Unit
+    onToggleChapter: (String, String) -> Unit,
+    onExplainTopic: (String) -> Unit,
+    onClearAiOutputs: () -> Unit,
+    onSaveToNotes: (String, String) -> Unit
 ) {
     val chapters = remember(state.selectedClassLevel, state.selectedSubject) {
         StudyCurriculum.chaptersFor(state.selectedClassLevel, state.selectedSubject)
     }
     var expandedId by remember { mutableStateOf<String?>(chapters.firstOrNull()?.id) }
+    var doubtTopic by remember { mutableStateOf("") }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -190,12 +216,90 @@ private fun ChaptersTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text(
-                text = "Note: Outlines are concise concept summaries without fabricated textbook page citations.",
-                style = MaterialTheme.typography.bodySmall,
-                color = NexoraThemeExtras.colors.textMuted
-            )
+            NexoraCard(
+                borderColor = NexoraThemeExtras.colors.accentBlue.copy(alpha = 0.45f),
+                contentPadding = 14.dp
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("AI Doubt Solver & Concept Tutor", style = MaterialTheme.typography.titleSmall)
+                    StatusPill(label = state.language.shortCode, dotColor = NexoraThemeExtras.colors.accentCyan)
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = doubtTopic,
+                    onValueChange = { doubtTopic = it },
+                    label = { Text("Ask any ${state.selectedSubject} topic or formula") },
+                    placeholder = { Text("e.g., Quadratic formula or Newton's 2nd Law") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("study_ai_topic_input")
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        val q = doubtTopic.trim().ifBlank { chapters.firstOrNull()?.title ?: state.selectedSubject }
+                        onExplainTopic(q)
+                    },
+                    enabled = !state.isGeneratingStudyContent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("study_explain_ai_button")
+                ) {
+                    if (state.isGeneratingStudyContent) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Generating Explanation...")
+                    } else {
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Explain Concept with AI")
+                    }
+                }
+
+                val explanation = state.aiStudyExplanation
+                if (!explanation.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = explanation,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(onClick = {
+                                    onSaveToNotes(
+                                        "${state.selectedSubject}: ${doubtTopic.ifBlank { "AI Study Note" }}",
+                                        explanation
+                                    )
+                                }) {
+                                    Icon(Icons.Outlined.NoteAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Save Note")
+                                }
+                                TextButton(onClick = onClearAiOutputs) {
+                                    Text("Clear")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+
         items(chapters, key = { it.id }) { chapter ->
             val isDone = chapter.id in state.completedChapterIds
             val isExpanded = expandedId == chapter.id
@@ -247,13 +351,23 @@ private fun ChaptersTab(
                             style = MaterialTheme.typography.bodyMedium,
                             color = NexoraThemeExtras.colors.textSecondary
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
                         chapter.keyPoints.forEach { pt ->
                             Text(
                                 text = "• $pt",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                        }
+                        TextButton(
+                            onClick = {
+                                doubtTopic = chapter.title
+                                onExplainTopic(chapter.title)
+                            },
+                            enabled = !state.isGeneratingStudyContent
+                        ) {
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Deep-dive with AI Tutor")
                         }
                     }
                 }
@@ -263,10 +377,16 @@ private fun ChaptersTab(
 }
 
 @Composable
-private fun QuizTab(classLevel: Int, subject: String) {
-    val questions = remember(classLevel, subject) {
-        StudyCurriculum.quizFor(classLevel, subject)
+private fun QuizTab(
+    state: NexoraUiState,
+    onGenerateAiQuiz: (String) -> Unit,
+    onClearAiOutputs: () -> Unit
+) {
+    val starterQuestions = remember(state.selectedClassLevel, state.selectedSubject) {
+        StudyCurriculum.quizFor(state.selectedClassLevel, state.selectedSubject)
     }
+    val questions = if (state.aiStudyQuiz.isNotEmpty()) state.aiStudyQuiz else starterQuestions
+    var quizTopic by remember { mutableStateOf("") }
     var index by remember(questions) { mutableIntStateOf(0) }
     var selectedOption by remember(questions, index) { mutableStateOf<Int?>(null) }
     var showHint by remember(questions, index) { mutableStateOf(false) }
@@ -278,6 +398,48 @@ private fun QuizTab(classLevel: Int, subject: String) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            NexoraCard(contentPadding = 14.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("AI Quiz Generator", style = MaterialTheme.typography.titleSmall)
+                    if (state.aiStudyQuiz.isNotEmpty()) {
+                        TextButton(onClick = onClearAiOutputs) { Text("Use Starter Deck") }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = quizTopic,
+                        onValueChange = { quizTopic = it },
+                        placeholder = { Text("Topic (or leave blank)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = { onGenerateAiQuiz(quizTopic) },
+                        enabled = !state.isGeneratingStudyContent,
+                        modifier = Modifier.testTag("study_generate_quiz_button")
+                    ) {
+                        if (state.isGeneratingStudyContent) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        } else {
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("AI Quiz")
+                        }
+                    }
+                }
+            }
+        }
+
         if (finished) {
             item {
                 NexoraCard {
@@ -298,12 +460,12 @@ private fun QuizTab(classLevel: Int, subject: String) {
                     }) {
                         Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Retry Practice Quiz")
+                        Text("Retry Quiz")
                     }
                 }
             }
-        } else {
-            val q = questions[index]
+        } else if (questions.isNotEmpty()) {
+            val q = questions[index.coerceIn(0, questions.lastIndex)]
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -316,7 +478,7 @@ private fun QuizTab(classLevel: Int, subject: String) {
                         color = NexoraThemeExtras.colors.textSecondary
                     )
                     StatusPill(
-                        label = "SCORE: $score",
+                        label = (if (state.aiStudyQuiz.isNotEmpty()) "AI QUIZ · " else "") + "SCORE: $score",
                         dotColor = NexoraThemeExtras.colors.accentBlue
                     )
                 }
@@ -415,73 +577,128 @@ private fun QuizTab(classLevel: Int, subject: String) {
 }
 
 @Composable
-private fun FlashcardsTab(classLevel: Int, subject: String) {
-    val cards = remember(classLevel, subject) {
-        StudyCurriculum.flashcardsFor(classLevel, subject)
+private fun FlashcardsTab(
+    state: NexoraUiState,
+    onGenerateAiFlashcards: (String) -> Unit,
+    onClearAiOutputs: () -> Unit
+) {
+    val starterCards = remember(state.selectedClassLevel, state.selectedSubject) {
+        StudyCurriculum.flashcardsFor(state.selectedClassLevel, state.selectedSubject)
     }
+    val cards = if (state.aiStudyFlashcards.isNotEmpty()) state.aiStudyFlashcards else starterCards
+    var cardsTopic by remember { mutableStateOf("") }
     var index by remember(cards) { mutableIntStateOf(0) }
     var flipped by remember(cards, index) { mutableStateOf(false) }
     val card = cards[index % cards.size]
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Card ${(index % cards.size) + 1} of ${cards.size}", style = MaterialTheme.typography.labelLarge)
-            StatusPill(
-                label = card.subject.uppercase(),
-                dotColor = NexoraThemeExtras.colors.accentCyan
-            )
+        item {
+            NexoraCard(contentPadding = 14.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("AI Flashcard Deck", style = MaterialTheme.typography.titleSmall)
+                    if (state.aiStudyFlashcards.isNotEmpty()) {
+                        TextButton(onClick = onClearAiOutputs) { Text("Use Starter") }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = cardsTopic,
+                        onValueChange = { cardsTopic = it },
+                        placeholder = { Text("Chapter or topic") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = { onGenerateAiFlashcards(cardsTopic) },
+                        enabled = !state.isGeneratingStudyContent,
+                        modifier = Modifier.testTag("study_generate_cards_button")
+                    ) {
+                        if (state.isGeneratingStudyContent) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        } else {
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("AI Cards")
+                        }
+                    }
+                }
+            }
         }
-        NexoraCard(
-            onClick = { flipped = !flipped },
-            borderColor = if (flipped) NexoraThemeExtras.colors.accentViolet else NexoraThemeExtras.colors.accentBlue,
-            contentPadding = 24.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(230.dp)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Style,
-                    contentDescription = null,
-                    tint = if (flipped) NexoraThemeExtras.colors.accentViolet else NexoraThemeExtras.colors.accentBlue,
-                    modifier = Modifier.size(28.dp)
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = if (flipped) card.back else card.front,
-                    style = if (flipped) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.headlineMedium,
-                    fontWeight = if (flipped) FontWeight.Normal else FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = if (flipped) "Tap to show concept" else "Tap to flip for answer",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = NexoraThemeExtras.colors.textMuted
+                Text("Card ${(index % cards.size) + 1} of ${cards.size}", style = MaterialTheme.typography.labelLarge)
+                StatusPill(
+                    label = (if (state.aiStudyFlashcards.isNotEmpty()) "AI · " else "") + card.subject.uppercase(),
+                    dotColor = NexoraThemeExtras.colors.accentCyan
                 )
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(
-                onClick = { index = (index - 1 + cards.size) % cards.size },
-                modifier = Modifier.weight(1f)
-            ) { Text("Previous") }
-            Button(
-                onClick = { index = (index + 1) % cards.size },
-                modifier = Modifier.weight(1f)
-            ) { Text("Next Card") }
+
+        item {
+            NexoraCard(
+                onClick = { flipped = !flipped },
+                borderColor = if (flipped) NexoraThemeExtras.colors.accentViolet else NexoraThemeExtras.colors.accentBlue,
+                contentPadding = 24.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(230.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Style,
+                        contentDescription = null,
+                        tint = if (flipped) NexoraThemeExtras.colors.accentViolet else NexoraThemeExtras.colors.accentBlue,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = if (flipped) card.back else card.front,
+                        style = if (flipped) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.headlineMedium,
+                        fontWeight = if (flipped) FontWeight.Normal else FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = if (flipped) "Tap to show concept" else "Tap to flip for answer",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NexoraThemeExtras.colors.textMuted
+                    )
+                }
+            }
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(
+                    onClick = { index = (index - 1 + cards.size) % cards.size },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Previous") }
+                Button(
+                    onClick = { index = (index + 1) % cards.size },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Next Card") }
+            }
         }
     }
 }
@@ -500,7 +717,7 @@ private fun TimetableTab(
         item {
             SectionHeader(
                 title = "Weekly Timetable",
-                subtitle = "Saved locally on this device",
+                subtitle = "Saved to your workspace",
                 actionLabel = "+ Add slot",
                 onAction = onOpenAdd
             )

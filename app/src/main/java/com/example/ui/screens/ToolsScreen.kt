@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
 import android.webkit.WebView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -27,15 +29,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +51,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,20 +65,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.example.data.NexoraUiState
 import com.example.data.TaskPriority
-import com.example.ui.components.DisconnectedBanner
 import com.example.ui.components.NexoraCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.NexoraThemeExtras
+import java.io.File
 
 @Composable
 fun ToolsScreen(
@@ -89,8 +98,12 @@ fun ToolsScreen(
     onDeleteNote: (String) -> Unit,
     onUpdateDevCode: (String) -> Unit,
     onFormatDevCode: () -> Unit,
+    onAssistDevCode: (String) -> Unit,
+    onSetDevRunJs: (Boolean) -> Unit,
     onSelectAspectRatio: (String) -> Unit,
     onAddCreativeAsset: (String, String) -> Unit,
+    onGenerateAiImage: (String) -> Unit,
+    onClearImageGenError: () -> Unit,
     onRemoveCreativeAsset: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -100,7 +113,7 @@ fun ToolsScreen(
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text("Tools & Labs", style = MaterialTheme.typography.headlineMedium)
             Text(
-                "Personal productivity, sandboxed code editor & creative gallery",
+                "Productivity suite, AI Web Dev Lab & AI Image Studio",
                 style = MaterialTheme.typography.bodySmall,
                 color = NexoraThemeExtras.colors.textSecondary
             )
@@ -132,13 +145,19 @@ fun ToolsScreen(
             )
             1 -> DeveloperLabTab(
                 code = state.devCodeHtml,
+                isAssisting = state.isAssistingDevCode,
+                devRunJsEnabled = state.devRunJsEnabled,
                 onUpdateCode = onUpdateDevCode,
-                onFormat = onFormatDevCode
+                onFormat = onFormatDevCode,
+                onAssistCode = onAssistDevCode,
+                onSetDevRunJs = onSetDevRunJs
             )
             else -> CreativeLabTab(
                 state = state,
                 onSelectRatio = onSelectAspectRatio,
                 onAddAsset = onAddCreativeAsset,
+                onGenerateAiImage = onGenerateAiImage,
+                onClearImageGenError = onClearImageGenError,
                 onRemoveAsset = onRemoveCreativeAsset
             )
         }
@@ -169,11 +188,10 @@ private fun ProductivityTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Tasks
         item {
             SectionHeader(
                 title = "Tasks",
-                subtitle = "${state.tasks.count { !it.isDone }} pending · persisted locally",
+                subtitle = "${state.tasks.count { !it.isDone }} pending",
                 actionLabel = "+ Add",
                 onAction = { showTaskDialog = true }
             )
@@ -203,12 +221,11 @@ private fun ProductivityTab(
             }
         }
 
-        // Habits
         item {
             Spacer(modifier = Modifier.height(4.dp))
             SectionHeader(
                 title = "Habit Tracker",
-                subtitle = "Daily check-ins tracked on device",
+                subtitle = "Daily check-ins",
                 actionLabel = "+ Add",
                 onAction = { showHabitDialog = true }
             )
@@ -235,12 +252,11 @@ private fun ProductivityTab(
             }
         }
 
-        // Goals
         item {
             Spacer(modifier = Modifier.height(4.dp))
             SectionHeader(
                 title = "Personal Goals",
-                subtitle = "Adjust progress honestly as you complete milestones",
+                subtitle = "Track progress across study and creative milestones",
                 actionLabel = "+ Add",
                 onAction = { showGoalDialog = true }
             )
@@ -281,12 +297,11 @@ private fun ProductivityTab(
             }
         }
 
-        // Personal Notes
         item {
             Spacer(modifier = Modifier.height(4.dp))
             SectionHeader(
                 title = "Personal Notes",
-                subtitle = "Offline notes saved automatically",
+                subtitle = "Saved notes & AI study summaries",
                 actionLabel = "+ Add",
                 onAction = { showNoteDialog = true }
             )
@@ -403,16 +418,62 @@ private fun ProductivityTab(
 @Composable
 private fun DeveloperLabTab(
     code: String,
+    isAssisting: Boolean,
+    devRunJsEnabled: Boolean,
     onUpdateCode: (String) -> Unit,
-    onFormat: () -> Unit
+    onFormat: () -> Unit,
+    onAssistCode: (String) -> Unit,
+    onSetDevRunJs: (Boolean) -> Unit
 ) {
     var showPreview by remember { mutableStateOf(true) }
+    var aiInstruction by remember { mutableStateOf("") }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            NexoraCard(
+                borderColor = NexoraThemeExtras.colors.accentBlue.copy(alpha = 0.45f),
+                contentPadding = 14.dp
+            ) {
+                Text("AI Code Assistant", style = MaterialTheme.typography.titleSmall)
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = aiInstruction,
+                    onValueChange = { aiInstruction = it },
+                    label = { Text("Build or fix HTML/CSS/JS UI") },
+                    placeholder = { Text("e.g., Make a dark Pomodoro timer with start/reset buttons") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dev_ai_instruction_input")
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        if (aiInstruction.isNotBlank()) {
+                            onAssistCode(aiInstruction.trim())
+                        }
+                    },
+                    enabled = aiInstruction.isNotBlank() && !isAssisting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dev_ai_assist_button")
+                ) {
+                    if (isAssisting) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Generating Code...")
+                    } else {
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Build / Fix with AI")
+                    }
+                }
+            }
+        }
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -422,9 +483,32 @@ private fun DeveloperLabTab(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Security, contentDescription = null, tint = NexoraThemeExtras.colors.success, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Sandboxed HTML/CSS Preview", style = MaterialTheme.typography.titleSmall)
+                    Text("Sandboxed HTML/CSS/JS Preview", style = MaterialTheme.typography.titleSmall)
                 }
                 StatusPill(label = "${code.lines().size} LINES", dotColor = NexoraThemeExtras.colors.accentBlue)
+            }
+        }
+        item {
+            NexoraCard(contentPadding = 12.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Enable JavaScript in Sandbox", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "File & content access stay locked off. Enable JS for interactive widgets.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NexoraThemeExtras.colors.textMuted
+                        )
+                    }
+                    Switch(
+                        checked = devRunJsEnabled,
+                        onCheckedChange = onSetDevRunJs,
+                        modifier = Modifier.testTag("dev_js_switch")
+                    )
+                }
             }
         }
         item {
@@ -436,7 +520,7 @@ private fun DeveloperLabTab(
                     .height(210.dp)
                     .testTag("dev_code_editor"),
                 textStyle = TextStyle(fontFamily = JetBrainsMono, fontSize = 12.sp, lineHeight = 18.sp),
-                label = { Text("HTML / CSS Snippet") },
+                label = { Text("HTML / CSS / JS Code") },
                 shape = RoundedCornerShape(14.dp)
             )
         }
@@ -450,7 +534,7 @@ private fun DeveloperLabTab(
                 Button(onClick = { showPreview = !showPreview }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (showPreview) "Refresh" else "Preview")
+                    Text(if (showPreview) "Hide Preview" else "Show Preview")
                 }
             }
         }
@@ -459,7 +543,7 @@ private fun DeveloperLabTab(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(190.dp)
+                        .height(220.dp)
                         .clip(RoundedCornerShape(16.dp)),
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, NexoraThemeExtras.colors.cardBorder)
@@ -467,22 +551,19 @@ private fun DeveloperLabTab(
                     AndroidView(
                         factory = { ctx ->
                             WebView(ctx).apply {
-                                settings.javaScriptEnabled = false
+                                settings.javaScriptEnabled = devRunJsEnabled
                                 settings.allowFileAccess = false
                                 settings.allowContentAccess = false
                             }
                         },
                         update = { webView ->
+                            webView.settings.javaScriptEnabled = devRunJsEnabled
+                            webView.settings.allowFileAccess = false
+                            webView.settings.allowContentAccess = false
                             webView.loadDataWithBaseURL(null, code, "text/html", "utf-8", null)
                         }
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "JavaScript and file access are disabled for secure local rendering. AI coding assistance activates in Stage 4.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NexoraThemeExtras.colors.textMuted
-                )
             }
         }
     }
@@ -493,9 +574,13 @@ private fun CreativeLabTab(
     state: NexoraUiState,
     onSelectRatio: (String) -> Unit,
     onAddAsset: (String, String) -> Unit,
+    onGenerateAiImage: (String) -> Unit,
+    onClearImageGenError: () -> Unit,
     onRemoveAsset: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val ratios = listOf("1:1", "16:9", "9:16", "4:3")
+    var prompt by remember { mutableStateOf("") }
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -510,26 +595,93 @@ private fun CreativeLabTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            DisconnectedBanner(
-                title = "Image generator disconnected",
-                body = "Connect an image generation provider in Stage 4 to generate new images. You can pick local images via Android's zero-permission Photo Picker now."
-            )
-        }
-        item {
-            Text("Target Aspect Ratio", style = MaterialTheme.typography.titleSmall)
-            Spacer(modifier = Modifier.height(6.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(ratios) { ratio ->
-                    FilterChip(
-                        selected = state.selectedAspectRatio == ratio,
-                        onClick = { onSelectRatio(ratio) },
-                        label = { Text(ratio) }
-                    )
+            NexoraCard(
+                borderColor = NexoraThemeExtras.colors.accentViolet.copy(alpha = 0.45f),
+                contentPadding = 14.dp
+            ) {
+                Text("AI Image Studio", style = MaterialTheme.typography.titleSmall)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "Generates real PNG artwork using Built-in Gemini (Nano Banana 2.1) or your Gemini API Key.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NexoraThemeExtras.colors.textSecondary
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = prompt,
+                    onValueChange = { prompt = it },
+                    label = { Text("Describe thumbnail, poster, or illustration") },
+                    placeholder = { Text("e.g., Futuristic cyberpunk studio desk glowing cyan") },
+                    minLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("creative_prompt_input")
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text("Aspect Ratio", style = MaterialTheme.typography.labelMedium, color = NexoraThemeExtras.colors.textSecondary)
+                Spacer(modifier = Modifier.height(4.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(ratios) { ratio ->
+                        FilterChip(
+                            selected = state.selectedAspectRatio == ratio,
+                            onClick = { onSelectRatio(ratio) },
+                            label = { Text(ratio) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        if (prompt.isNotBlank()) {
+                            onGenerateAiImage(prompt.trim())
+                        }
+                    },
+                    enabled = prompt.isNotBlank() && !state.isGeneratingImage,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("creative_generate_image_button")
+                ) {
+                    if (state.isGeneratingImage) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Generating Image...")
+                    } else {
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Generate Image with AI")
+                    }
                 }
             }
         }
+
+        if (!state.imageGenError.isNullOrBlank()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = NexoraThemeExtras.colors.danger.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, NexoraThemeExtras.colors.danger.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = NexoraThemeExtras.colors.danger, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = state.imageGenError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NexoraThemeExtras.colors.danger,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onClearImageGenError) { Text("Dismiss") }
+                    }
+                }
+            }
+        }
+
         item {
-            Button(
+            OutlinedButton(
                 onClick = {
                     photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
@@ -542,15 +694,15 @@ private fun CreativeLabTab(
         }
         item {
             SectionHeader(
-                title = "Local Gallery",
-                subtitle = "${state.creativeGallery.size} item(s) selected on device"
+                title = "Creative Gallery",
+                subtitle = "${state.creativeGallery.size} item(s) saved on device"
             )
         }
         if (state.creativeGallery.isEmpty()) {
             item {
                 NexoraCard {
                     Text(
-                        "No images in your workspace gallery yet.",
+                        "No images in your workspace gallery yet. Generate one with AI above or pick from your device.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = NexoraThemeExtras.colors.textSecondary
                     )
@@ -574,9 +726,32 @@ private fun CreativeLabTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(asset.label, style = MaterialTheme.typography.bodyMedium)
-                            Text("Planned ratio: ${asset.aspectRatio}", style = MaterialTheme.typography.labelSmall, color = NexoraThemeExtras.colors.textMuted)
+                            Text("Aspect ratio: ${asset.aspectRatio}", style = MaterialTheme.typography.labelSmall, color = NexoraThemeExtras.colors.textMuted)
+                        }
+                        if (asset.uriString.startsWith("file://")) {
+                            IconButton(onClick = {
+                                val path = Uri.parse(asset.uriString).path
+                                val file = path?.let(::File)
+                                if (file != null && file.exists()) {
+                                    runCatching {
+                                        val contentUri = FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            file
+                                        )
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "image/png"
+                                            putExtra(Intent.EXTRA_STREAM, contentUri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Share Generated Image"))
+                                    }
+                                }
+                            }) {
+                                Icon(Icons.Outlined.Share, contentDescription = "Share image", tint = NexoraThemeExtras.colors.accentBlue)
+                            }
                         }
                         IconButton(onClick = { onRemoveAsset(asset.id) }) {
                             Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remove image", tint = NexoraThemeExtras.colors.danger)

@@ -22,37 +22,87 @@ enum class AiProviderOption(
     val label: String,
     val description: String,
     val requiresCredentials: Boolean,
-    val stageTag: String
+    val stageTag: String,
+    val defaultModel: String,
+    val defaultBaseUrl: String
 ) {
-    NONE(
-        id = "none",
-        label = "Not Connected",
-        description = "Offline Stage 1 mode. No API calls are made and no fake responses are returned.",
-        requiresCredentials = false,
-        stageTag = "Active"
-    ),
     GEMINI_AI_LOGIC(
         id = "gemini_ai_logic",
-        label = "Gemini via Firebase AI Logic",
-        description = "Recommended secure cloud provider for Android without shipping client API keys.",
-        requiresCredentials = true,
-        stageTag = "Stage 4"
-    ),
-    LOCAL_OLLAMA(
-        id = "local_ollama",
-        label = "Local Model Endpoint (Ollama / LAN)",
-        description = "Self-hosted open-weight model on your own hardware for private free-tier inference.",
+        label = "Built-in Gemini (Firebase AI)",
+        description = "No API key needed when Firebase is active. Uses Gemini 4 Hydrogen with fast 3.5 Flash Lite failover.",
         requiresCredentials = false,
-        stageTag = "Stage 4"
+        stageTag = "Built-in",
+        defaultModel = "gemini-4-hydrogen",
+        defaultBaseUrl = ""
+    ),
+    GEMINI_API_KEY(
+        id = "gemini_api_key",
+        label = "Google Gemini API Key",
+        description = "Use your own Google AI Studio key (AIza...). Works in every build including GitHub APKs.",
+        requiresCredentials = true,
+        stageTag = "Gemini Key",
+        defaultModel = "gemini-2.5-flash",
+        defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta"
     ),
     OPENAI_COMPATIBLE(
         id = "openai_compatible",
-        label = "Custom Provider (Server Proxy)",
-        description = "Connect through your own backend proxy using user-configured credentials.",
+        label = "OpenAI / OpenRouter / Groq / Link",
+        description = "Any OpenAI-compatible API key & endpoint URL (OpenAI, OpenRouter, Groq, DeepSeek, custom proxy).",
         requiresCredentials = true,
-        stageTag = "Stage 4"
+        stageTag = "Any AI",
+        defaultModel = "gpt-4o-mini",
+        defaultBaseUrl = "https://api.openai.com/v1"
+    ),
+    LOCAL_OLLAMA(
+        id = "local_ollama",
+        label = "Ollama / Self-Hosted Link",
+        description = "Private LAN Ollama server or HTTPS tunnel URL with optional Bearer token.",
+        requiresCredentials = false,
+        stageTag = "Self-Hosted",
+        defaultModel = "llama3.2",
+        defaultBaseUrl = "http://192.168.1.10:11434"
+    ),
+    NONE(
+        id = "none",
+        label = "Offline (AI Disabled)",
+        description = "Keep all AI network calls turned off while using your local workspace.",
+        requiresCredentials = false,
+        stageTag = "Offline",
+        defaultModel = "Offline",
+        defaultBaseUrl = ""
     )
 }
+
+@Immutable
+data class AiProviderConfig(
+    val apiKey: String = "",
+    val baseUrl: String = "",
+    val modelName: String = "",
+    val lastTestMessage: String = "",
+    val lastTestedOk: Boolean? = null
+)
+
+@Immutable
+data class AiAttachment(
+    val id: String,
+    val displayName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val isImage: Boolean,
+    val uriString: String
+)
+
+@Immutable
+data class WorkspaceAutomationReport(
+    val goal: String,
+    val summary: String,
+    val createdTasks: Int,
+    val createdHabits: Int,
+    val createdNotes: Int,
+    val createdSlots: Int,
+    val createdIdeas: Int,
+    val createdScripts: Int
+)
 
 enum class TaskPriority(val label: String) {
     LOW("Low"),
@@ -99,9 +149,10 @@ data class NexoraNote(
 @Immutable
 data class ChatMessage(
     val id: String,
-    val role: String, // "user" or "system_notice"
+    val role: String, // "user", "assistant", or "system_notice"
     val text: String,
-    val timestamp: String
+    val timestamp: String,
+    val attachmentSummary: String = ""
 )
 
 @Immutable
@@ -144,7 +195,9 @@ data class YouTubeChannelInfo(
     val handle: String,
     val thumbnailUrl: String,
     val subscriberCount: String?,
-    val videoCount: String?
+    val videoCount: String?,
+    val canUpload: Boolean = true,
+    val connectionMode: String = "Google OAuth"
 )
 
 @Immutable
@@ -247,7 +300,7 @@ data class SearchableTool(
 @Immutable
 data class UserProfile(
     val displayName: String = "Explorer",
-    val email: String = "Local Stage 1 profile (sign-in in Stage 2)",
+    val email: String = "Local workspace",
     val roleLabel: String = "Student · Creator · Builder"
 )
 
@@ -262,9 +315,25 @@ data class NexoraUiState(
     val isDarkTheme: Boolean = true,
     val language: AppLanguage = AppLanguage.ENGLISH,
     val notificationsEnabled: Boolean = true,
-    val aiProvider: AiProviderOption = AiProviderOption.NONE,
-    val selectedModelLabel: String = "Unconfigured (Stage 4)",
+    val aiProvider: AiProviderOption = AiProviderOption.GEMINI_AI_LOGIC,
+    val selectedModelLabel: String = "gemini-4-hydrogen",
     val localEndpointUrl: String = "",
+    val providerConfigs: Map<AiProviderOption, AiProviderConfig> = emptyMap(),
+    val pendingAttachments: List<AiAttachment> = emptyList(),
+    val isAiStreaming: Boolean = false,
+    val streamingDraftText: String = "",
+    val isTestingConnection: Boolean = false,
+    val connectionTestFeedback: String? = null,
+    val isAutomating: Boolean = false,
+    val lastAutomationReport: WorkspaceAutomationReport? = null,
+    val isGeneratingStudyContent: Boolean = false,
+    val aiStudyExplanation: String? = null,
+    val aiStudyQuiz: List<StudyQuizQuestion> = emptyList(),
+    val aiStudyFlashcards: List<StudyFlashcard> = emptyList(),
+    val isAssistingCreator: Boolean = false,
+    val isAssistingDevCode: Boolean = false,
+    val isGeneratingImage: Boolean = false,
+    val imageGenError: String? = null,
     val profile: UserProfile = UserProfile(),
     val searchQuery: String = "",
     val tasks: List<NexoraTask> = emptyList(),
@@ -284,6 +353,8 @@ data class NexoraUiState(
     val isYouTubeConnected: Boolean = false,
     val isYouTubeConnecting: Boolean = false,
     val youtubeError: String? = null,
+    val youtubeApiKeySaved: String = "",
+    val youtubeChannelQuerySaved: String = "",
     val uploadProgress: UploadProgressState = UploadProgressState.Idle,
     val creativeGallery: List<CreativeAssetRef> = emptyList(),
     val selectedAspectRatio: String = "16:9",
@@ -317,7 +388,7 @@ const val DEFAULT_DEV_CODE = """<!DOCTYPE html>
 <body>
   <div class="card">
     <h2>NEXORA Sandbox</h2>
-    <p>Edit this HTML/CSS snippet and tap Format or Preview.</p>
+    <p>Edit this HTML/CSS/JS snippet or ask AI to build & fix code live.</p>
   </div>
 </body>
 </html>"""

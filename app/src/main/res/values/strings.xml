@@ -7,11 +7,11 @@
     <string name="nav_studio">Studio</string>
     <string name="nav_tools">Tools</string>
     <string name="nav_profile">Profile</string>
-    <string name="stage_badge">Stage 1 · Local Workspace</string>
-    <string name="ai_disconnected_title">No AI provider connected</string>
-    <string name="ai_disconnected_body">Configure a provider in Settings or connect Gemini/Firebase AI Logic in Stage 4 to receive real responses. NEXORA never fakes AI replies.</string>
+    <string name="stage_badge">NEXORA AI · Live Workspace</string>
+    <string name="ai_disconnected_title">AI setup required</string>
+    <string name="ai_disconnected_body">Select Built-in Gemini or save your Google Gemini, OpenAI, OpenRouter, Groq, or custom AI link in Settings.</string>
     <string name="youtube_disconnected_title">YouTube channel not connected</string>
-    <string name="youtube_disconnected_body">Official OAuth authorization is scheduled for Stage 3. Connect only after explicit consent to manage uploads and view history.</string>
-    <string name="creative_disconnected_title">Image generator disconnected</string>
-    <string name="creative_disconnected_body">Connect an image model provider in Stage 4 before generating new visuals. Local gallery and aspect-ratio planning work offline now.</string>
+    <string name="youtube_disconnected_body">Connect via Google OAuth, YouTube Data API v3 Key + @handle, or an OAuth access token.</string>
+    <string name="creative_disconnected_title">AI Image Studio</string>
+    <string name="creative_disconnected_body">Generate artwork with Built-in Gemini or your Google Gemini API key, or pick images from your device.</string>
 </resources>

@@ -89,7 +89,7 @@ fun AuthScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             StatusPill(
-                label = "STAGE 3 · NEXORA AI",
+                label = "NEXORA AI · WORKSPACE",
                 dotColor = NexoraThemeExtras.colors.accentBlue
             )
 

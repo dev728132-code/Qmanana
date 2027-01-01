@@ -30,11 +30,13 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.VideoFile
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -49,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,6 +63,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -81,6 +86,8 @@ fun YouTubeStudioTab(
     state: NexoraUiState,
     onSetConnecting: (Boolean) -> Unit,
     onYouTubeAuthorized: (String) -> Unit,
+    onConnectWithApiKey: (String, String) -> Unit,
+    onConnectWithAccessToken: (String) -> Unit,
     onYouTubeError: (String?) -> Unit,
     onDisconnectYouTube: (Context) -> Unit,
     onApproveAndUpload: (
@@ -101,6 +108,13 @@ fun YouTubeStudioTab(
 
     var showOAuthConsent by remember { mutableStateOf(false) }
     var showApprovalDialog by remember { mutableStateOf(false) }
+    var connectMethodTab by remember { mutableIntStateOf(0) } // 0 = Google OAuth, 1 = API Key + Handle, 2 = OAuth Token
+
+    var ytApiKeyDraft by remember(state.youtubeApiKeySaved) { mutableStateOf(state.youtubeApiKeySaved) }
+    var ytHandleDraft by remember(state.youtubeChannelQuerySaved) { mutableStateOf(state.youtubeChannelQuerySaved) }
+    var showApiKey by remember { mutableStateOf(false) }
+    var tokenDraft by remember { mutableStateOf("") }
+    var showToken by remember { mutableStateOf(false) }
 
     var pickedVideo by remember { mutableStateOf<PickedVideoMetadata?>(null) }
     var uploadTitle by remember { mutableStateOf("") }
@@ -163,8 +177,8 @@ fun YouTubeStudioTab(
         if (!state.isYouTubeConnected || channel == null) {
             item {
                 DisconnectedBanner(
-                    title = "YouTube channel not connected",
-                    body = "Authorize via official Google OAuth to view your linked channel and publish videos through the YouTube Data API."
+                    title = "Connect your YouTube channel",
+                    body = "Choose Google OAuth (full upload access), YouTube Data API Key + @handle (instant channel stats & verification), or a Direct OAuth Access Token."
                 )
             }
             if (!state.youtubeError.isNullOrBlank()) {
@@ -175,56 +189,205 @@ fun YouTubeStudioTab(
                         border = BorderStroke(1.dp, NexoraThemeExtras.colors.danger.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Outlined.ErrorOutline,
-                                contentDescription = null,
-                                tint = NexoraThemeExtras.colors.danger,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = state.youtubeError,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NexoraThemeExtras.colors.danger
-                            )
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Outlined.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = NexoraThemeExtras.colors.danger,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = state.youtubeError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = NexoraThemeExtras.colors.danger
+                                )
+                            }
+                            if ("mismatch" in state.youtubeError.lowercase() || "sha-1" in state.youtubeError.lowercase()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    "Tip: In sideloaded/GitHub APKs, use 'API Key + @Handle' or 'Direct OAuth Token' below — both work immediately without SHA-1 Play Services restrictions.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NexoraThemeExtras.colors.textSecondary
+                                )
+                            }
                         }
                     }
                 }
             }
             item {
-                Button(
-                    onClick = { showOAuthConsent = true },
-                    enabled = !state.isYouTubeConnecting,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("yt_connect_button")
-                ) {
-                    if (state.isYouTubeConnecting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf(0 to "Google OAuth", 1 to "API Key + @Handle", 2 to "OAuth Token")) { (idx, label) ->
+                        FilterChip(
+                            selected = connectMethodTab == idx,
+                            onClick = { connectMethodTab = idx },
+                            label = { Text(label) }
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text("Authorizing with Google...")
-                    } else {
-                        Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Connect YouTube Channel")
                     }
                 }
             }
+
+            when (connectMethodTab) {
+                0 -> {
+                    item {
+                        NexoraCard(contentPadding = 14.dp) {
+                            Text("Official Google OAuth One-Tap", style = MaterialTheme.typography.titleSmall)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                "Authorizes youtube.readonly and youtube.upload scopes via Google Play Services.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NexoraThemeExtras.colors.textSecondary
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = { showOAuthConsent = true },
+                                enabled = !state.isYouTubeConnecting,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("yt_connect_button")
+                            ) {
+                                if (state.isYouTubeConnecting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text("Authorizing with Google...")
+                                } else {
+                                    Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Connect via Google OAuth")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                1 -> {
+                    item {
+                        NexoraCard(contentPadding = 14.dp) {
+                            Text("Connect via YouTube Data API v3 Key", style = MaterialTheme.typography.titleSmall)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                "Verifies your real public channel details, avatar, subscriber & video count directly via YouTube API v3 (works in any APK).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NexoraThemeExtras.colors.textSecondary
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = ytApiKeyDraft,
+                                onValueChange = { ytApiKeyDraft = it },
+                                label = { Text("YouTube Data API v3 Key") },
+                                placeholder = { Text("AIza...") },
+                                singleLine = true,
+                                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showApiKey = !showApiKey }) {
+                                        Icon(
+                                            if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                            contentDescription = "Toggle key visibility"
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("yt_api_key_input")
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = ytHandleDraft,
+                                onValueChange = { ytHandleDraft = it },
+                                label = { Text("Channel @handle or Channel ID (UC...)") },
+                                placeholder = { Text("@yourchannel or UC...") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("yt_handle_input")
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = { onConnectWithApiKey(ytApiKeyDraft, ytHandleDraft) },
+                                enabled = !state.isYouTubeConnecting && ytApiKeyDraft.isNotBlank() && ytHandleDraft.isNotBlank(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("yt_connect_apikey_button")
+                            ) {
+                                if (state.isYouTubeConnecting) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Verifying Channel...")
+                                } else {
+                                    Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Save & Connect Channel")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    item {
+                        NexoraCard(contentPadding = 14.dp) {
+                            Text("Direct OAuth Access Token (Full Upload)", style = MaterialTheme.typography.titleSmall)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                "Paste an OAuth 2.0 Bearer token (ya29...) with youtube.readonly + youtube.upload scopes to verify your channel and upload videos directly.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NexoraThemeExtras.colors.textSecondary
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = tokenDraft,
+                                onValueChange = { tokenDraft = it },
+                                label = { Text("OAuth 2.0 Access Token") },
+                                placeholder = { Text("ya29.a0...") },
+                                singleLine = true,
+                                visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showToken = !showToken }) {
+                                        Icon(
+                                            if (showToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                            contentDescription = "Toggle token visibility"
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("yt_token_input")
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = { onConnectWithAccessToken(tokenDraft) },
+                                enabled = !state.isYouTubeConnecting && tokenDraft.isNotBlank(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("yt_connect_token_button")
+                            ) {
+                                if (state.isYouTubeConnecting) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Verifying Token...")
+                                } else {
+                                    Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Verify & Connect Token")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 NexoraCard {
                     Text("Publishing Safeguards", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
                     listOf(
                         "Channel card appears only after real YouTube Data API verification",
-                        "Access tokens stay strictly in memory for your active session",
+                        "OAuth access tokens stay strictly in app memory for your active session",
                         "Mandatory human approval screen required before every upload",
                         "Upload progress and video IDs come directly from YouTube API"
                     ).forEach { line ->
@@ -273,7 +436,10 @@ fun YouTubeStudioTab(
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            StatusPill(label = "CHANNEL VERIFIED", dotColor = NexoraThemeExtras.colors.success)
+                            StatusPill(
+                                label = "VERIFIED · ${channel.connectionMode.uppercase()}",
+                                dotColor = NexoraThemeExtras.colors.success
+                            )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(channel.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             val subtitleParts = buildList {
@@ -304,6 +470,15 @@ fun YouTubeStudioTab(
                 }
             }
 
+            if (!channel.canUpload) {
+                item {
+                    DisconnectedBanner(
+                        title = "Read-only API Key mode",
+                        body = "YouTube Data API keys verify channel stats and metadata. To upload videos directly, disconnect and connect via Google OAuth or Direct OAuth Token."
+                    )
+                }
+            }
+
             // Live Upload Progress Banner
             if (state.uploadProgress !is UploadProgressState.Idle) {
                 item {
@@ -314,127 +489,129 @@ fun YouTubeStudioTab(
                 }
             }
 
-            // Video Upload Composer
-            item {
-                NexoraCard(contentPadding = 16.dp) {
-                    SectionHeader(
-                        title = "Upload Video to YouTube",
-                        subtitle = "Resumable upload with mandatory pre-publish approval"
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    if (state.creatorScripts.isNotEmpty()) {
-                        Text(
-                            "Fill metadata from a saved script:",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = NexoraThemeExtras.colors.textSecondary
+            // Video Upload Composer (when OAuth upload token active)
+            if (channel.canUpload) {
+                item {
+                    NexoraCard(contentPadding = 16.dp) {
+                        SectionHeader(
+                            title = "Upload Video to YouTube",
+                            subtitle = "Resumable upload with mandatory pre-publish approval"
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(state.creatorScripts.take(6), key = { it.id }) { script ->
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        if (state.creatorScripts.isNotEmpty()) {
+                            Text(
+                                "Fill metadata from a saved script:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NexoraThemeExtras.colors.textSecondary
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(state.creatorScripts.take(6), key = { it.id }) { script ->
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = {
+                                            uploadTitle = script.title.take(100)
+                                            uploadDescription = script.description
+                                            uploadTags = script.hashtags
+                                        },
+                                        label = { Text(script.title.take(24), maxLines = 1) }
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                videoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            },
+                            enabled = !isUploading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("yt_pick_video_button")
+                        ) {
+                            Icon(Icons.Outlined.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = pickedVideo?.let { "${it.displayName} (${formatFileSize(it.sizeBytes)})" }
+                                    ?: "Select Video File from Device",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = uploadTitle,
+                            onValueChange = { if (it.length <= 100) uploadTitle = it },
+                            label = { Text("YouTube title (${uploadTitle.length}/100)") },
+                            singleLine = true,
+                            enabled = !isUploading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("yt_upload_title_input")
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = uploadDescription,
+                            onValueChange = { uploadDescription = it },
+                            label = { Text("Description") },
+                            minLines = 2,
+                            enabled = !isUploading,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = uploadTags,
+                            onValueChange = { uploadTags = it },
+                            label = { Text("Tags or hashtags (comma or # separated)") },
+                            singleLine = true,
+                            enabled = !isUploading,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text("Visibility", style = MaterialTheme.typography.labelMedium, color = NexoraThemeExtras.colors.textSecondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("private", "unlisted", "public").forEach { p ->
                                 FilterChip(
-                                    selected = false,
-                                    onClick = {
-                                        uploadTitle = script.title.take(100)
-                                        uploadDescription = script.description
-                                        uploadTags = script.hashtags
-                                    },
-                                    label = { Text(script.title.take(24), maxLines = 1) }
+                                    selected = privacyStatus == p,
+                                    onClick = { if (!isUploading) privacyStatus = p },
+                                    label = { Text(p.replaceFirstChar { it.uppercase() }) }
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(10.dp))
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            videoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                            )
-                        },
-                        enabled = !isUploading,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("yt_pick_video_button")
-                    ) {
-                        Icon(Icons.Outlined.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = pickedVideo?.let { "${it.displayName} (${formatFileSize(it.sizeBytes)})" }
-                                ?: "Select Video File from Device",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = uploadTitle,
-                        onValueChange = { if (it.length <= 100) uploadTitle = it },
-                        label = { Text("YouTube title (${uploadTitle.length}/100)") },
-                        singleLine = true,
-                        enabled = !isUploading,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("yt_upload_title_input")
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = uploadDescription,
-                        onValueChange = { uploadDescription = it },
-                        label = { Text("Description") },
-                        minLines = 2,
-                        enabled = !isUploading,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = uploadTags,
-                        onValueChange = { uploadTags = it },
-                        label = { Text("Tags or hashtags (comma or # separated)") },
-                        singleLine = true,
-                        enabled = !isUploading,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("Visibility", style = MaterialTheme.typography.labelMedium, color = NexoraThemeExtras.colors.textSecondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("private", "unlisted", "public").forEach { p ->
-                            FilterChip(
-                                selected = privacyStatus == p,
-                                onClick = { if (!isUploading) privacyStatus = p },
-                                label = { Text(p.replaceFirstChar { it.uppercase() }) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Made for kids", style = MaterialTheme.typography.bodyMedium)
+                            Switch(
+                                checked = madeForKids,
+                                onCheckedChange = { if (!isUploading) madeForKids = it }
                             )
                         }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Made for kids", style = MaterialTheme.typography.bodyMedium)
-                        Switch(
-                            checked = madeForKids,
-                            onCheckedChange = { if (!isUploading) madeForKids = it }
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(
-                        onClick = { showApprovalDialog = true },
-                        enabled = !isUploading && pickedVideo != null && uploadTitle.isNotBlank(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("yt_review_approve_button")
-                    ) {
-                        Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Review & Approve Upload")
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = { showApprovalDialog = true },
+                            enabled = !isUploading && pickedVideo != null && uploadTitle.isNotBlank(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("yt_review_approve_button")
+                        ) {
+                            Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Review & Approve Upload")
+                        }
                     }
                 }
             }
         }
 
-        // Upload History (Synced in Firestore)
+        // Upload History
         item {
             SectionHeader(
                 title = "Upload History",

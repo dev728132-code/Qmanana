@@ -4,15 +4,17 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.NexoraAiService
 import com.example.data.ActivityEntry
+import com.example.data.AiProviderConfig
 import com.example.data.AiProviderOption
-import com.example.data.AiProviderStatus
 import com.example.data.AppLanguage
 import com.example.data.ChatConversation
 import com.example.data.ChatMessage
 import com.example.data.CreativeAssetRef
 import com.example.data.CreatorIdea
 import com.example.data.CreatorScript
+import com.example.data.LiveAiProviderGateway
 import com.example.data.NexoraGoal
 import com.example.data.NexoraHabit
 import com.example.data.NexoraLocalStore
@@ -21,14 +23,15 @@ import com.example.data.NexoraTab
 import com.example.data.NexoraTask
 import com.example.data.NexoraUiState
 import com.example.data.SearchableTool
-import com.example.data.StageOneAiProviderGateway
 import com.example.data.StudyCurriculum
 import com.example.data.TaskPriority
 import com.example.data.TimetableSlot
 import com.example.data.UploadProgressState
+import com.example.data.WorkspaceAutomationReport
 import com.example.data.YouTubeUploadRecord
 import com.example.youtube.YouTubeApiService
 import com.example.youtube.YouTubeOAuthHelper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,26 +43,28 @@ import java.util.Locale
 import java.util.UUID
 
 class NexoraLocalViewModel(
+    appContext: Context,
     private val localStore: NexoraLocalStore,
+    private val aiService: NexoraAiService = NexoraAiService(appContext.applicationContext),
     private val youTubeApi: YouTubeApiService = YouTubeApiService()
 ) : ViewModel(), NexoraWorkspaceContract {
 
-    override val aiGateway = StageOneAiProviderGateway()
+    override val aiGateway = LiveAiProviderGateway(appContext.applicationContext)
 
     override val searchableTools: List<SearchableTool> = listOf(
-        SearchableTool("st_ai", "AI Assistant", "Local prompt drafts & model setup", NexoraTab.AI),
-        SearchableTool("st_study_ch", "Study Master · Chapters", "CBSE Class 6–12 outlines & progress", NexoraTab.STUDY, 0),
-        SearchableTool("st_study_qz", "Study Master · Quiz", "Practice MCQs with hints & explanations", NexoraTab.STUDY, 1),
-        SearchableTool("st_study_fc", "Study Master · Flashcards", "Interactive concept recall deck", NexoraTab.STUDY, 2),
+        SearchableTool("st_ai", "AI Assistant", "Live multi-provider chat, files & automation", NexoraTab.AI),
+        SearchableTool("st_study_ch", "Study Master · Chapters", "CBSE Class 6–12 outlines & AI Tutor", NexoraTab.STUDY, 0),
+        SearchableTool("st_study_qz", "Study Master · Quiz", "Practice & AI-generated CBSE MCQs", NexoraTab.STUDY, 1),
+        SearchableTool("st_study_fc", "Study Master · Flashcards", "Interactive & AI concept recall deck", NexoraTab.STUDY, 2),
         SearchableTool("st_study_tt", "Study Master · Timetable", "Weekly study schedule", NexoraTab.STUDY, 3),
-        SearchableTool("st_studio_ws", "Creator Studio · Ideas", "Video pipeline, Shorts planner & templates", NexoraTab.STUDIO, 0),
-        SearchableTool("st_studio_sc", "Script Workspace", "Hooks, scripts, descriptions & thumbnail concepts", NexoraTab.STUDIO, 1),
+        SearchableTool("st_studio_ws", "Creator Studio · Ideas", "Video pipeline, AI ideas & Shorts planner", NexoraTab.STUDIO, 0),
+        SearchableTool("st_studio_sc", "Script Workspace", "AI script writer, hooks & thumbnail concepts", NexoraTab.STUDIO, 1),
         SearchableTool("st_studio_cal", "Content Calendar", "Weekly upload schedule & production status", NexoraTab.STUDIO, 2),
-        SearchableTool("st_studio_yt", "YouTube Studio & Uploads", "OAuth channel link, approval & upload history", NexoraTab.STUDIO, 3),
+        SearchableTool("st_studio_yt", "YouTube Studio & Uploads", "OAuth, API Key & token channel link + uploads", NexoraTab.STUDIO, 3),
         SearchableTool("st_tools_prod", "Productivity & Tasks", "Tasks, habits, goals & notes", NexoraTab.TOOLS, 0),
-        SearchableTool("st_tools_dev", "Developer Lab", "HTML/CSS/JS editor & sandbox preview", NexoraTab.TOOLS, 1),
-        SearchableTool("st_tools_cre", "Creative Lab", "Image gallery, aspect ratios & picker", NexoraTab.TOOLS, 2),
-        SearchableTool("st_profile", "Profile & Local Storage", "Account summary & Stage roadmap", NexoraTab.PROFILE)
+        SearchableTool("st_tools_dev", "Developer Lab", "AI HTML/CSS/JS builder & live sandbox", NexoraTab.TOOLS, 1),
+        SearchableTool("st_tools_cre", "Creative Lab", "AI image generator, gallery & aspect ratios", NexoraTab.TOOLS, 2),
+        SearchableTool("st_profile", "Profile & Workspace", "Account summary & export", NexoraTab.PROFILE)
     )
 
     private var youtubeAccessToken: String? = null
@@ -122,14 +127,108 @@ class NexoraLocalViewModel(
         it.copy(notificationsEnabled = enabled)
     }
 
-    override fun setAiProvider(option: AiProviderOption, modelLabel: String, endpoint: String) =
-        updateAndPersist("Updated AI provider selection", option.label, "Settings") {
+    override fun setAiProvider(option: AiProviderOption, modelLabel: String, endpoint: String) {
+        val existingCfg = _uiState.value.providerConfigs[option] ?: AiProviderConfig()
+        val chosenModel = modelLabel.ifBlank { existingCfg.modelName.ifBlank { option.defaultModel } }.take(100)
+        val chosenUrl = endpoint.ifBlank { existingCfg.baseUrl.ifBlank { option.defaultBaseUrl } }.trim().take(300)
+        updateAndPersist("Selected AI provider", "${option.label} ($chosenModel)", "Settings") {
             it.copy(
                 aiProvider = option,
-                selectedModelLabel = modelLabel.ifBlank { option.label }.take(100),
-                localEndpointUrl = endpoint.trim().take(300)
+                selectedModelLabel = chosenModel,
+                localEndpointUrl = chosenUrl,
+                statusMessage = "Active AI: ${option.label}"
             )
         }
+    }
+
+    override fun saveProviderConfig(
+        option: AiProviderOption,
+        apiKey: String,
+        baseUrl: String,
+        modelName: String,
+        activate: Boolean
+    ) {
+        val cleanModel = modelName.trim().ifBlank { option.defaultModel }.take(100)
+        val cleanUrl = baseUrl.trim().ifBlank { option.defaultBaseUrl }.take(300)
+        val cleanKey = apiKey.trim()
+        val existing = _uiState.value.providerConfigs[option] ?: AiProviderConfig()
+        val updatedCfg = existing.copy(
+            apiKey = cleanKey,
+            baseUrl = cleanUrl,
+            modelName = cleanModel
+        )
+        val allConfigs = localStore.saveProviderConfig(option, updatedCfg)
+        updateAndPersist("Saved AI credentials", "${option.label} · $cleanModel", "Settings") { state ->
+            state.copy(
+                providerConfigs = allConfigs,
+                aiProvider = if (activate) option else state.aiProvider,
+                selectedModelLabel = if (activate) cleanModel else state.selectedModelLabel,
+                localEndpointUrl = if (activate) cleanUrl else state.localEndpointUrl,
+                statusMessage = if (activate) "${option.label} saved & activated" else "${option.label} settings saved"
+            )
+        }
+    }
+
+    override fun testProviderConnection(
+        option: AiProviderOption,
+        apiKey: String,
+        baseUrl: String,
+        modelName: String
+    ) {
+        val cleanModel = modelName.trim().ifBlank { option.defaultModel }.take(100)
+        val cleanUrl = baseUrl.trim().ifBlank { option.defaultBaseUrl }.take(300)
+        val testCfg = AiProviderConfig(
+            apiKey = apiKey.trim(),
+            baseUrl = cleanUrl,
+            modelName = cleanModel
+        )
+        val savedMap = localStore.saveProviderConfig(option, testCfg)
+        _uiState.update {
+            it.copy(
+                providerConfigs = savedMap,
+                aiProvider = option,
+                selectedModelLabel = cleanModel,
+                localEndpointUrl = cleanUrl,
+                isTestingConnection = true,
+                connectionTestFeedback = null
+            )
+        }
+        viewModelScope.launch {
+            val res = aiService.testConnection(option, testCfg)
+            res.onSuccess { msg ->
+                val verifiedMap = localStore.saveProviderConfig(
+                    option,
+                    testCfg.copy(lastTestedOk = true, lastTestMessage = msg)
+                )
+                updateAndPersist("Verified AI connection", msg.take(60), "Settings") {
+                    it.copy(
+                        providerConfigs = verifiedMap,
+                        isTestingConnection = false,
+                        connectionTestFeedback = msg,
+                        statusMessage = msg
+                    )
+                }
+            }.onFailure { err ->
+                val errMsg = err.localizedMessage ?: "Connection failed."
+                val failedMap = localStore.saveProviderConfig(
+                    option,
+                    testCfg.copy(lastTestedOk = false, lastTestMessage = errMsg)
+                )
+                _uiState.update {
+                    it.copy(
+                        providerConfigs = failedMap,
+                        isTestingConnection = false,
+                        connectionTestFeedback = errMsg,
+                        statusMessage = errMsg
+                    )
+                }
+            }
+        }
+    }
+
+    override fun clearConnectionTestFeedback() {
+        _uiState.update { it.copy(connectionTestFeedback = null) }
+    }
 
     override fun updateProfile(name: String, role: String) {
         val cleanName = name.trim().ifBlank { "Explorer" }.take(60)
@@ -142,8 +241,10 @@ class NexoraLocalViewModel(
         }
     }
 
+    // --- AI Assistant Conversations + Attachments + Live Streaming ---
+
     override fun createNewConversation() {
-        updateAndPersist("Started conversation draft", _uiState.value.aiProvider.label, "AI") { state ->
+        updateAndPersist("Started conversation", _uiState.value.aiProvider.label, "AI") { state ->
             val convo = ChatConversation(
                 id = newId(),
                 title = "New Conversation",
@@ -178,49 +279,278 @@ class NexoraLocalViewModel(
         state.copy(conversations = nextList, activeConversationId = nextActive)
     }
 
-    override fun sendPromptDraft(rawText: String) {
-        val prompt = rawText.trim()
-        if (prompt.isEmpty()) return
-        val status = aiGateway.getStatus(_uiState.value.aiProvider, _uiState.value.selectedModelLabel)
-        val noticeText = when (status) {
-            is AiProviderStatus.Disconnected ->
-                "Disconnected: ${status.reason} Your prompt is saved locally so you can retry once a live provider is connected in Stage 4."
-            is AiProviderStatus.Ready -> "Provider ready."
+    override fun attachPickedUri(uri: Uri, isImage: Boolean) {
+        viewModelScope.launch {
+            val att = aiService.inspectAttachment(uri, forceImage = isImage)
+            _uiState.update { state ->
+                state.copy(pendingAttachments = (state.pendingAttachments + att).take(5))
+            }
         }
-        updateAndPersist("Saved prompt draft", prompt.take(40), "AI") { state ->
-            val now = nowShort()
-            val userMsg = ChatMessage(newId(), "user", prompt, now)
-            val noticeMsg = ChatMessage(newId(), "system_notice", noticeText, now)
+    }
+
+    override fun removePendingAttachment(id: String) {
+        _uiState.update { state ->
+            state.copy(pendingAttachments = state.pendingAttachments.filterNot { it.id == id })
+        }
+    }
+
+    override fun clearPendingAttachments() {
+        _uiState.update { it.copy(pendingAttachments = emptyList()) }
+    }
+
+    override fun sendPromptDraft(rawText: String) {
+        val current = _uiState.value
+        if (current.isAiStreaming) return
+        val prompt = rawText.trim()
+        val attachments = current.pendingAttachments
+        if (prompt.isEmpty() && attachments.isEmpty()) return
+
+        val effectivePrompt = if (prompt.isNotBlank()) prompt else "Analyze the attached file(s)."
+        val attachmentSummary = if (attachments.isNotEmpty()) {
+            attachments.joinToString(", ") { it.displayName }
+        } else ""
+
+        val now = nowShort()
+        val userMsg = ChatMessage(
+            id = newId(),
+            role = "user",
+            text = effectivePrompt,
+            timestamp = now,
+            attachmentSummary = attachmentSummary
+        )
+
+        var targetConvoId = current.activeConversationId
+        val historyBeforeTurn = current.conversations
+            .firstOrNull { it.id == targetConvoId }
+            ?.messages
+            .orEmpty()
+
+        updateAndPersist { state ->
             val existing = state.conversations.firstOrNull { it.id == state.activeConversationId }
             val updatedConvos = if (existing == null) {
                 val created = ChatConversation(
                     id = newId(),
-                    title = prompt.take(28).ifBlank { "New Conversation" },
+                    title = effectivePrompt.take(30).ifBlank { "New Conversation" },
                     modelLabel = state.selectedModelLabel,
                     languageCode = state.language.shortCode,
                     updatedAt = now,
-                    messages = listOf(userMsg, noticeMsg)
+                    messages = listOf(userMsg)
                 )
+                targetConvoId = created.id
                 listOf(created) + state.conversations
             } else {
+                targetConvoId = existing.id
                 state.conversations.map { c ->
                     if (c.id == existing.id) {
                         c.copy(
-                            title = if (c.title == "New Conversation") prompt.take(28) else c.title,
+                            title = if (c.title == "New Conversation") effectivePrompt.take(30) else c.title,
                             updatedAt = now,
-                            messages = c.messages + userMsg + noticeMsg
+                            messages = c.messages + userMsg
                         )
                     } else c
                 }
             }
             state.copy(
                 conversations = updatedConvos,
-                activeConversationId = updatedConvos.firstOrNull {
-                    it.id == (existing?.id ?: updatedConvos.first().id)
-                }?.id
+                activeConversationId = targetConvoId,
+                pendingAttachments = emptyList(),
+                isAiStreaming = true,
+                streamingDraftText = ""
             )
         }
+
+        val activeProvider = current.aiProvider
+        val activeConfig = current.providerConfigs[activeProvider] ?: AiProviderConfig(
+            baseUrl = current.localEndpointUrl,
+            modelName = current.selectedModelLabel
+        )
+        val convoIdFinal = targetConvoId ?: return
+
+        viewModelScope.launch {
+            val acc = StringBuilder()
+            try {
+                aiService.streamChat(
+                    option = activeProvider,
+                    config = activeConfig,
+                    language = current.language,
+                    prompt = effectivePrompt,
+                    history = historyBeforeTurn,
+                    attachments = attachments
+                ).collect { delta ->
+                    acc.append(delta)
+                    _uiState.update { it.copy(streamingDraftText = acc.toString()) }
+                }
+                val finalReply = acc.toString().trim().ifBlank { "No response text returned by provider." }
+                val replyMsg = ChatMessage(newId(), "assistant", finalReply, nowShort())
+                updateAndPersist("AI chat reply", effectivePrompt.take(40), "AI") { s ->
+                    s.copy(
+                        isAiStreaming = false,
+                        streamingDraftText = "",
+                        conversations = s.conversations.map { c ->
+                            if (c.id == convoIdFinal) {
+                                c.copy(messages = c.messages + replyMsg, updatedAt = nowShort())
+                            } else c
+                        }
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val errText = e.localizedMessage ?: "Unable to reach AI provider."
+                val errMsg = ChatMessage(newId(), "system_notice", errText, nowShort())
+                updateAndPersist { s ->
+                    s.copy(
+                        isAiStreaming = false,
+                        streamingDraftText = "",
+                        conversations = s.conversations.map { c ->
+                            if (c.id == convoIdFinal) {
+                                c.copy(messages = c.messages + errMsg, updatedAt = nowShort())
+                            } else c
+                        },
+                        statusMessage = errText
+                    )
+                }
+            }
+        }
     }
+
+    override fun regenerateLastResponse() {
+        val state = _uiState.value
+        if (state.isAiStreaming) return
+        val convo = state.conversations.firstOrNull { it.id == state.activeConversationId } ?: return
+        val lastUserIdx = convo.messages.indexOfLast { it.role == "user" }
+        if (lastUserIdx < 0) return
+        val lastUserMsg = convo.messages[lastUserIdx]
+        val historyBefore = convo.messages.take(lastUserIdx)
+
+        updateAndPersist { s ->
+            s.copy(
+                conversations = s.conversations.map { c ->
+                    if (c.id == convo.id) c.copy(messages = historyBefore + lastUserMsg) else c
+                },
+                isAiStreaming = true,
+                streamingDraftText = ""
+            )
+        }
+
+        val activeProvider = state.aiProvider
+        val activeConfig = state.providerConfigs[activeProvider] ?: AiProviderConfig(
+            baseUrl = state.localEndpointUrl,
+            modelName = state.selectedModelLabel
+        )
+        viewModelScope.launch {
+            val acc = StringBuilder()
+            try {
+                aiService.streamChat(
+                    option = activeProvider,
+                    config = activeConfig,
+                    language = state.language,
+                    prompt = lastUserMsg.text,
+                    history = historyBefore,
+                    attachments = emptyList()
+                ).collect { delta ->
+                    acc.append(delta)
+                    _uiState.update { it.copy(streamingDraftText = acc.toString()) }
+                }
+                val finalReply = acc.toString().trim().ifBlank { "No response text returned." }
+                val replyMsg = ChatMessage(newId(), "assistant", finalReply, nowShort())
+                updateAndPersist { s ->
+                    s.copy(
+                        isAiStreaming = false,
+                        streamingDraftText = "",
+                        conversations = s.conversations.map { c ->
+                            if (c.id == convo.id) c.copy(messages = c.messages + replyMsg, updatedAt = nowShort()) else c
+                        }
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val errText = e.localizedMessage ?: "Regeneration failed."
+                val errMsg = ChatMessage(newId(), "system_notice", errText, nowShort())
+                updateAndPersist { s ->
+                    s.copy(
+                        isAiStreaming = false,
+                        streamingDraftText = "",
+                        conversations = s.conversations.map { c ->
+                            if (c.id == convo.id) c.copy(messages = c.messages + errMsg, updatedAt = nowShort()) else c
+                        },
+                        statusMessage = errText
+                    )
+                }
+            }
+        }
+    }
+
+    override fun runWorkspaceAutomation(goal: String) {
+        val cleanGoal = goal.trim()
+        val state = _uiState.value
+        if (cleanGoal.isBlank() || state.isAutomating) return
+        val attachments = state.pendingAttachments
+        val activeProvider = state.aiProvider
+        val activeConfig = state.providerConfigs[activeProvider] ?: AiProviderConfig(
+            baseUrl = state.localEndpointUrl,
+            modelName = state.selectedModelLabel
+        )
+        _uiState.update { it.copy(isAutomating = true) }
+        viewModelScope.launch {
+            val res = aiService.runWorkspaceAutomation(
+                goal = cleanGoal,
+                attachments = attachments,
+                option = activeProvider,
+                config = activeConfig,
+                language = state.language,
+                classLevel = state.selectedClassLevel,
+                subject = state.selectedSubject
+            )
+            res.onSuccess { plan ->
+                val newTasks = plan.tasks.map { NexoraTask(newId(), it.title, it.category, it.priority, false, "Today") }
+                val newHabits = plan.habits.map { NexoraHabit(newId(), it.title, it.schedule, false, 0) }
+                val newNotes = plan.notes.map { NexoraNote(newId(), it.title, it.content, nowShort()) }
+                val newSlots = plan.timetableSlots.map { TimetableSlot(newId(), it.day, it.time, it.subject, it.focus) }
+                val newIdeas = plan.creatorIdeas.map { CreatorIdea(newId(), it.title, it.format, it.plannedDay, "Idea", it.notes) }
+                val newScripts = plan.creatorScripts
+
+                val report = WorkspaceAutomationReport(
+                    goal = cleanGoal,
+                    summary = plan.summary,
+                    createdTasks = newTasks.size,
+                    createdHabits = newHabits.size,
+                    createdNotes = newNotes.size,
+                    createdSlots = newSlots.size,
+                    createdIdeas = newIdeas.size,
+                    createdScripts = newScripts.size
+                )
+                updateAndPersist("Ran AI automation", cleanGoal.take(40), "AI") { s ->
+                    s.copy(
+                        isAutomating = false,
+                        pendingAttachments = emptyList(),
+                        lastAutomationReport = report,
+                        tasks = newTasks + s.tasks,
+                        habits = s.habits + newHabits,
+                        notes = newNotes + s.notes,
+                        timetableSlots = s.timetableSlots + newSlots,
+                        creatorIdeas = newIdeas + s.creatorIdeas,
+                        creatorScripts = newScripts + s.creatorScripts,
+                        statusMessage = "Automation applied to workspace"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isAutomating = false,
+                        statusMessage = err.localizedMessage ?: "Automation failed."
+                    )
+                }
+            }
+        }
+    }
+
+    override fun clearAutomationReport() {
+        _uiState.update { it.copy(lastAutomationReport = null) }
+    }
+
+    // --- Study Master & AI Tutor ---
 
     override fun selectClassLevel(classLevel: Int) = updateAndPersist { state ->
         val subjects = StudyCurriculum.subjectsForClass(classLevel)
@@ -247,6 +577,82 @@ class NexoraLocalViewModel(
     override fun deleteTimetableSlot(id: String) = updateAndPersist { state ->
         state.copy(timetableSlots = state.timetableSlots.filterNot { it.id == id })
     }
+
+    override fun explainStudyTopic(topic: String) {
+        val state = _uiState.value
+        val clean = topic.trim()
+        if (clean.isBlank() || state.isGeneratingStudyContent) return
+        val activeConfig = state.providerConfigs[state.aiProvider] ?: AiProviderConfig(
+            baseUrl = state.localEndpointUrl,
+            modelName = state.selectedModelLabel
+        )
+        _uiState.update { it.copy(isGeneratingStudyContent = true, aiStudyExplanation = null) }
+        viewModelScope.launch {
+            aiService.explainStudyConcept(clean, state.selectedClassLevel, state.selectedSubject, state.language, state.aiProvider, activeConfig)
+                .onSuccess { explanation ->
+                    updateAndPersist("Study AI explanation", clean.take(40), "Study") {
+                        it.copy(isGeneratingStudyContent = false, aiStudyExplanation = explanation)
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isGeneratingStudyContent = false, statusMessage = err.localizedMessage ?: "Failed to explain topic.")
+                    }
+                }
+        }
+    }
+
+    override fun generateAiStudyQuiz(topic: String) {
+        val state = _uiState.value
+        if (state.isGeneratingStudyContent) return
+        val activeConfig = state.providerConfigs[state.aiProvider] ?: AiProviderConfig(
+            baseUrl = state.localEndpointUrl,
+            modelName = state.selectedModelLabel
+        )
+        _uiState.update { it.copy(isGeneratingStudyContent = true) }
+        viewModelScope.launch {
+            aiService.generateStudyQuiz(topic.trim(), state.selectedClassLevel, state.selectedSubject, state.language, state.aiProvider, activeConfig)
+                .onSuccess { quiz ->
+                    updateAndPersist("Generated AI quiz", "${state.selectedSubject} (${quiz.size} Qs)", "Study") {
+                        it.copy(isGeneratingStudyContent = false, aiStudyQuiz = quiz, statusMessage = "Generated ${quiz.size} AI practice questions")
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isGeneratingStudyContent = false, statusMessage = err.localizedMessage ?: "Quiz generation failed.")
+                    }
+                }
+        }
+    }
+
+    override fun generateAiStudyFlashcards(topic: String) {
+        val state = _uiState.value
+        if (state.isGeneratingStudyContent) return
+        val activeConfig = state.providerConfigs[state.aiProvider] ?: AiProviderConfig(
+            baseUrl = state.localEndpointUrl,
+            modelName = state.selectedModelLabel
+        )
+        _uiState.update { it.copy(isGeneratingStudyContent = true) }
+        viewModelScope.launch {
+            aiService.generateStudyFlashcards(topic.trim(), state.selectedClassLevel, state.selectedSubject, state.language, state.aiProvider, activeConfig)
+                .onSuccess { cards ->
+                    updateAndPersist("Generated AI flashcards", "${state.selectedSubject} (${cards.size} cards)", "Study") {
+                        it.copy(isGeneratingStudyContent = false, aiStudyFlashcards = cards, statusMessage = "Generated ${cards.size} AI flashcards")
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isGeneratingStudyContent = false, statusMessage = err.localizedMessage ?: "Flashcard generation failed.")
+                    }
+                }
+        }
+    }
+
+    override fun clearStudyAiOutputs() {
+        _uiState.update { it.copy(aiStudyExplanation = null, aiStudyQuiz = emptyList(), aiStudyFlashcards = emptyList()) }
+    }
+
+    // --- Creator Studio & YouTube ---
 
     override fun addCreatorIdea(title: String, format: String, plannedDay: String, notes: String) {
         if (title.isBlank()) return
@@ -327,6 +733,57 @@ class NexoraLocalViewModel(
         state.copy(creatorScripts = state.creatorScripts.filterNot { it.id == id })
     }
 
+    override fun generateAiCreatorIdeas(niche: String, format: String) {
+        val state = _uiState.value
+        val clean = niche.trim()
+        if (clean.isBlank() || state.isAssistingCreator) return
+        val activeConfig = state.providerConfigs[state.aiProvider] ?: AiProviderConfig(
+            baseUrl = state.localEndpointUrl,
+            modelName = state.selectedModelLabel
+        )
+        _uiState.update { it.copy(isAssistingCreator = true) }
+        viewModelScope.launch {
+            aiService.generateCreatorIdeas(clean, format, state.language, state.aiProvider, activeConfig)
+                .onSuccess { ideas ->
+                    updateAndPersist("Generated AI video ideas", "$format · ${ideas.size} ideas", "Studio") {
+                        it.copy(
+                            isAssistingCreator = false,
+                            creatorIdeas = ideas + it.creatorIdeas,
+                            statusMessage = "Added ${ideas.size} AI video ideas"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isAssistingCreator = false, statusMessage = err.localizedMessage ?: "Failed to generate ideas.")
+                    }
+                }
+        }
+    }
+
+    override fun generateAiFullScript(topic: String, format: String, onScriptReady: (CreatorScript) -> Unit) {
+        val state = _uiState.value
+        val clean = topic.trim()
+        if (clean.isBlank() || state.isAssistingCreator) return
+        val activeConfig = state.providerConfigs[state.aiProvider] ?: AiProviderConfig(
+            baseUrl = state.localEndpointUrl,
+            modelName = state.selectedModelLabel
+        )
+        _uiState.update { it.copy(isAssistingCreator = true) }
+        viewModelScope.launch {
+            aiService.generateFullScript(clean, format, state.language, state.aiProvider, activeConfig)
+                .onSuccess { script ->
+                    _uiState.update { it.copy(isAssistingCreator = false) }
+                    onScriptReady(script.copy(id = "")) // open pre-filled editor so user can tweak/save
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isAssistingCreator = false, statusMessage = err.localizedMessage ?: "Script generation failed.")
+                    }
+                }
+        }
+    }
+
     override fun setYouTubeConnecting(connecting: Boolean) {
         _uiState.update { it.copy(isYouTubeConnecting = connecting, youtubeError = if (connecting) null else it.youtubeError) }
     }
@@ -336,11 +793,24 @@ class NexoraLocalViewModel(
     }
 
     override fun onYouTubeAuthorized(accessToken: String) {
+        connectYouTubeWithTokenInternal(accessToken, "Google OAuth")
+    }
+
+    override fun connectYouTubeWithAccessToken(accessToken: String) {
+        val clean = accessToken.trim()
+        if (clean.isBlank()) {
+            setYouTubeError("Paste your YouTube OAuth access token (ya29...) first.")
+            return
+        }
+        connectYouTubeWithTokenInternal(clean, "Direct OAuth Token")
+    }
+
+    private fun connectYouTubeWithTokenInternal(accessToken: String, mode: String) {
         _uiState.update { it.copy(isYouTubeConnecting = true, youtubeError = null) }
         viewModelScope.launch {
-            youTubeApi.fetchMyChannel(accessToken).onSuccess { channel ->
+            youTubeApi.fetchMyChannel(accessToken, connectionMode = mode).onSuccess { channel ->
                 youtubeAccessToken = accessToken
-                _uiState.update {
+                updateAndPersist("Connected YouTube", "${channel.title} ($mode)", "Studio") {
                     it.copy(
                         youtubeChannel = channel,
                         isYouTubeConnected = true,
@@ -357,6 +827,37 @@ class NexoraLocalViewModel(
                         isYouTubeConnected = false,
                         isYouTubeConnecting = false,
                         youtubeError = err.localizedMessage ?: "Failed to load YouTube channel."
+                    )
+                }
+            }
+        }
+    }
+
+    override fun connectYouTubeWithApiKey(apiKey: String, channelQuery: String) {
+        _uiState.update { it.copy(isYouTubeConnecting = true, youtubeError = null) }
+        localStore.saveYouTubeQuickConfig(apiKey, channelQuery)
+        viewModelScope.launch {
+            youTubeApi.fetchChannelByApiKey(apiKey, channelQuery).onSuccess { channel ->
+                youtubeAccessToken = null
+                updateAndPersist("Linked YouTube channel", "${channel.title} (API Key)", "Studio") {
+                    it.copy(
+                        youtubeChannel = channel,
+                        isYouTubeConnected = true,
+                        isYouTubeConnecting = false,
+                        youtubeError = null,
+                        youtubeApiKeySaved = apiKey.trim(),
+                        youtubeChannelQuerySaved = channelQuery.trim(),
+                        statusMessage = "Verified ${channel.title}"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isYouTubeConnected = false,
+                        isYouTubeConnecting = false,
+                        youtubeApiKeySaved = apiKey.trim(),
+                        youtubeChannelQuerySaved = channelQuery.trim(),
+                        youtubeError = err.localizedMessage ?: "Unable to verify channel with API key."
                     )
                 }
             }
@@ -391,8 +892,10 @@ class NexoraLocalViewModel(
     ) {
         val token = youtubeAccessToken
         val channel = _uiState.value.youtubeChannel
-        if (token.isNullOrBlank() || channel == null) {
-            _uiState.update { it.copy(youtubeError = "Connect your YouTube channel before uploading.") }
+        if (token.isNullOrBlank() || channel == null || !channel.canUpload) {
+            _uiState.update {
+                it.copy(youtubeError = "Video uploads require an OAuth Access Token (Google OAuth or Direct OAuth Token).")
+            }
             return
         }
         val cleanTitle = title.trim().take(100)
@@ -465,6 +968,8 @@ class NexoraLocalViewModel(
         it.copy(creatorUploads = it.creatorUploads.filterNot { rec -> rec.id == id })
     }
 
+    // --- Productivity ---
+
     override fun addTask(title: String, category: String, priority: TaskPriority) {
         if (title.isBlank()) return
         updateAndPersist("Added task", title.trim(), "Tools") { state ->
@@ -525,6 +1030,8 @@ class NexoraLocalViewModel(
         state.copy(notes = state.notes.filterNot { it.id == id })
     }
 
+    // --- Developer Lab & Creative Lab ---
+
     override fun updateDevCode(code: String) = updateAndPersist { it.copy(devCodeHtml = code) }
 
     override fun formatDevCode() = updateAndPersist("Formatted HTML snippet", "", "Tools") { state ->
@@ -532,10 +1039,91 @@ class NexoraLocalViewModel(
         state.copy(devCodeHtml = formatted, statusMessage = "Code formatted")
     }
 
+    override fun assistDevLabCode(instruction: String) {
+        val state = _uiState.value
+        val clean = instruction.trim()
+        if (clean.isBlank() || state.isAssistingDevCode) return
+        val activeConfig = state.providerConfigs[state.aiProvider] ?: AiProviderConfig(
+            baseUrl = state.localEndpointUrl,
+            modelName = state.selectedModelLabel
+        )
+        _uiState.update { it.copy(isAssistingDevCode = true) }
+        viewModelScope.launch {
+            aiService.assistDevCode(clean, state.devCodeHtml, state.aiProvider, activeConfig)
+                .onSuccess { updatedHtml ->
+                    updateAndPersist("AI updated Dev Lab code", clean.take(40), "Tools") {
+                        it.copy(
+                            isAssistingDevCode = false,
+                            devCodeHtml = updatedHtml,
+                            statusMessage = "AI updated code in Dev Lab"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isAssistingDevCode = false, statusMessage = err.localizedMessage ?: "Code assist failed.")
+                    }
+                }
+        }
+    }
+
+    override fun setDevRunJsEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(devRunJsEnabled = enabled) }
+    }
+
+    override fun sendCodeToDevLab(htmlCode: String) {
+        updateAndPersist("Loaded code into Dev Lab", "", "Tools") {
+            it.copy(
+                devCodeHtml = htmlCode,
+                currentTab = NexoraTab.TOOLS,
+                activeToolsSubTab = 1,
+                statusMessage = "Opened in Dev Lab"
+            )
+        }
+    }
+
     override fun selectAspectRatio(ratio: String) = updateAndPersist { it.copy(selectedAspectRatio = ratio) }
 
     override fun addCreativeAsset(uriString: String, label: String) = updateAndPersist { state ->
         state.copy(creativeGallery = listOf(CreativeAssetRef(newId(), uriString, label, state.selectedAspectRatio)) + state.creativeGallery)
+    }
+
+    override fun generateCreativeAiImage(prompt: String) {
+        val state = _uiState.value
+        val clean = prompt.trim()
+        if (clean.isBlank() || state.isGeneratingImage) return
+        val activeConfig = state.providerConfigs[state.aiProvider] ?: AiProviderConfig(
+            baseUrl = state.localEndpointUrl,
+            modelName = state.selectedModelLabel
+        )
+        _uiState.update { it.copy(isGeneratingImage = true, imageGenError = null) }
+        viewModelScope.launch {
+            aiService.generateCreativeImage(clean, state.selectedAspectRatio, state.aiProvider, activeConfig)
+                .onSuccess { fileUri ->
+                    updateAndPersist("Generated AI visual", clean.take(40), "Tools") {
+                        it.copy(
+                            isGeneratingImage = false,
+                            imageGenError = null,
+                            creativeGallery = listOf(
+                                CreativeAssetRef(newId(), fileUri, "AI: ${clean.take(45)}", it.selectedAspectRatio)
+                            ) + it.creativeGallery,
+                            statusMessage = "Image generated & saved to gallery"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isGeneratingImage = false,
+                            imageGenError = err.localizedMessage ?: "Image generation failed."
+                        )
+                    }
+                }
+        }
+    }
+
+    override fun clearImageGenError() {
+        _uiState.update { it.copy(imageGenError = null) }
     }
 
     override fun removeCreativeAsset(id: String) = updateAndPersist { state ->
