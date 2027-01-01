@@ -90,12 +90,24 @@ jobs:
 
       - name: Publish APK to GitHub Releases (latest-apk)
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
           name: NEXORA AI (Latest APK)
-          body: Automatically built Android APK from commit ${{ github.sha }}.
-          prerelease: true
+          body: |
+            Automatically built Android APK from commit `${{ github.sha }}`.
+
+            Direct APK Download: https://github.com/${{ github.repository }}/releases/download/latest-apk/NEXORA-AI-debug.apk
+          prerelease: false
           make_latest: true
           files: apk-output/NEXORA-AI-debug.apk
+
+      - name: Add Download Link to Summary
+        run: |
+          {
+            echo "## NEXORA AI APK Ready"
+            echo ""
+            echo "- **Direct APK Download (Releases):** https://github.com/${{ github.repository }}/releases/download/latest-apk/NEXORA-AI-debug.apk"
+            echo "- **All Releases:** https://github.com/${{ github.repository }}/releases"
+            echo "- **Artifacts (ZIP):** Scroll down to the **Artifacts** section on this Summary page and tap **NEXORA-AI-APK**."
+          } >> "$GITHUB_STEP_SUMMARY"
