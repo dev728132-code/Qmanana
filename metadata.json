@@ -1,0 +1,6 @@
+{
+  "name": "NEXORA AI",
+  "description": "One AI. Every Possibility. Modular personal AI workspace for learning, creation, productivity, and development.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

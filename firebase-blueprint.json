@@ -1,0 +1,255 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "User profile, preferences, study progress, and workspace settings stored per authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Display name shown on Home and Profile." },
+        "email": { "type": "string", "description": "Authenticated user email (owner-only)." },
+        "roleLabel": { "type": "string", "description": "User role summary." },
+        "darkTheme": { "type": "boolean", "description": "Dark obsidian theme preference." },
+        "language": { "type": "string", "enum": ["ENGLISH", "HINDI", "HINGLISH"] },
+        "notificationsEnabled": { "type": "boolean", "description": "Reminder notifications toggle." },
+        "aiProvider": { "type": "string", "enum": ["NONE", "GEMINI_AI_LOGIC", "LOCAL_OLLAMA", "OPENAI_COMPATIBLE"] },
+        "selectedModelLabel": { "type": "string", "description": "Selected model label." },
+        "localEndpointUrl": { "type": "string", "description": "Optional LAN endpoint URL." },
+        "selectedClassLevel": { "type": "integer", "description": "Selected CBSE class 6 to 12." },
+        "selectedSubject": { "type": "string", "description": "Selected study subject." },
+        "completedChapterIds": { "type": "array", "description": "Bounded list of completed study chapter IDs." },
+        "selectedAspectRatio": { "type": "string", "description": "Selected Creative Lab aspect ratio." },
+        "devCodeHtml": { "type": "string", "description": "Saved HTML/CSS snippet in Developer Lab." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "displayName", "darkTheme", "language", "createdAt", "updatedAt"]
+    },
+    "NexoraTask": {
+      "title": "NexoraTask",
+      "description": "User task item.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH"] },
+        "done": { "type": "boolean" },
+        "dueLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "category", "priority", "done", "createdAt", "updatedAt"]
+    },
+    "NexoraHabit": {
+      "title": "NexoraHabit",
+      "description": "User habit tracker entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "schedule": { "type": "string" },
+        "completedToday": { "type": "boolean" },
+        "totalCheckIns": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "schedule", "completedToday", "totalCheckIns", "createdAt", "updatedAt"]
+    },
+    "NexoraGoal": {
+      "title": "NexoraGoal",
+      "description": "Personal goal with 0-100% progress.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "area": { "type": "string" },
+        "progressPercent": { "type": "integer" },
+        "targetLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "area", "progressPercent", "createdAt", "updatedAt"]
+    },
+    "NexoraNote": {
+      "title": "NexoraNote",
+      "description": "Personal note saved by user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "updatedLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "content", "createdAt", "updatedAt"]
+    },
+    "ChatConversation": {
+      "title": "ChatConversation",
+      "description": "AI Assistant conversation metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "modelLabel": { "type": "string" },
+        "languageCode": { "type": "string" },
+        "updatedLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "modelLabel", "languageCode", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Single message inside a conversation subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "system_notice", "assistant"] },
+        "text": { "type": "string" },
+        "timestampLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "text", "createdAt"]
+    },
+    "TimetableSlot": {
+      "title": "TimetableSlot",
+      "description": "Study Master weekly timetable slot.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "day": { "type": "string" },
+        "time": { "type": "string" },
+        "subject": { "type": "string" },
+        "focus": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "day", "time", "subject", "createdAt", "updatedAt"]
+    },
+    "CreatorScript": {
+      "title": "CreatorScript",
+      "description": "Creator Studio script draft.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "format": { "type": "string" },
+        "hook": { "type": "string" },
+        "body": { "type": "string" },
+        "description": { "type": "string" },
+        "hashtags": { "type": "string" },
+        "thumbnailConcept": { "type": "string" },
+        "updatedLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "format", "createdAt", "updatedAt"]
+    },
+    "CreatorIdea": {
+      "title": "CreatorIdea",
+      "description": "Creator Studio video idea and pipeline item.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "format": { "type": "string" },
+        "plannedDay": { "type": "string" },
+        "status": { "type": "string", "enum": ["Idea", "Scripting", "Filming", "Ready"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "format", "plannedDay", "status", "createdAt", "updatedAt"]
+    },
+    "UploadRecord": {
+      "title": "UploadRecord",
+      "description": "Approved YouTube upload attempt and actual API status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "tags": { "type": "string" },
+        "privacyStatus": { "type": "string", "enum": ["private", "unlisted", "public"] },
+        "madeForKids": { "type": "boolean" },
+        "channelId": { "type": "string" },
+        "channelTitle": { "type": "string" },
+        "videoDisplayName": { "type": "string" },
+        "videoSizeBytes": { "type": "integer" },
+        "status": { "type": "string", "enum": ["APPROVED", "UPLOADING", "UPLOADED", "FAILED"] },
+        "youtubeVideoId": { "type": "string" },
+        "errorMessage": { "type": "string" },
+        "approvedAtLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "privacyStatus", "madeForKids", "videoDisplayName", "videoSizeBytes", "status", "createdAt", "updatedAt"]
+    },
+    "ActivityEntry": {
+      "title": "ActivityEntry",
+      "description": "User action log entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "detail": { "type": "string" },
+        "section": { "type": "string" },
+        "timestampLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "section", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Per-user workspace preferences, profile, and study chapter progress."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/NexoraTask" },
+      "description": "User tasks."
+    },
+    "/users/{userId}/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/NexoraHabit" },
+      "description": "User habits."
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/NexoraGoal" },
+      "description": "User goals."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/NexoraNote" },
+      "description": "User notes."
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/ChatConversation" },
+      "description": "AI Assistant conversation metadata."
+    },
+    "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside an AI Assistant conversation."
+    },
+    "/users/{userId}/timetable/{slotId}": {
+      "schema": { "$ref": "#/entities/TimetableSlot" },
+      "description": "Study timetable slots."
+    },
+    "/users/{userId}/scripts/{scriptId}": {
+      "schema": { "$ref": "#/entities/CreatorScript" },
+      "description": "Creator Studio scripts."
+    },
+    "/users/{userId}/ideas/{ideaId}": {
+      "schema": { "$ref": "#/entities/CreatorIdea" },
+      "description": "Creator Studio video ideas."
+    },
+    "/users/{userId}/uploads/{uploadId}": {
+      "schema": { "$ref": "#/entities/UploadRecord" },
+      "description": "Approved YouTube upload history records."
+    },
+    "/users/{userId}/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityEntry" },
+      "description": "Recent workspace activities."
+    }
+  }
+}

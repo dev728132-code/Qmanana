@@ -1,0 +1,361 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function validTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidUserWorkspace(data, userId) {
+      return data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('roleLabel' in data) || (data.roleLabel is string && data.roleLabel.size() <= 100)) &&
+        data.darkTheme is bool &&
+        data.language in ['ENGLISH', 'HINDI', 'HINGLISH'] &&
+        (!('notificationsEnabled' in data) || data.notificationsEnabled is bool) &&
+        (!('aiProvider' in data) || data.aiProvider in ['NONE', 'GEMINI_AI_LOGIC', 'LOCAL_OLLAMA', 'OPENAI_COMPATIBLE']) &&
+        (!('selectedModelLabel' in data) || (data.selectedModelLabel is string && data.selectedModelLabel.size() <= 100)) &&
+        (!('localEndpointUrl' in data) || (data.localEndpointUrl is string && data.localEndpointUrl.size() <= 300)) &&
+        (!('selectedClassLevel' in data) || (data.selectedClassLevel is int && data.selectedClassLevel >= 6 && data.selectedClassLevel <= 12)) &&
+        (!('selectedSubject' in data) || (data.selectedSubject is string && data.selectedSubject.size() <= 60)) &&
+        (!('completedChapterIds' in data) || (
+          data.completedChapterIds is list &&
+          data.completedChapterIds.size() <= 200 &&
+          (data.completedChapterIds.size() == 0 || data.completedChapterIds[0] is string)
+        )) &&
+        (!('selectedAspectRatio' in data) || data.selectedAspectRatio in ['1:1', '16:9', '9:16', '4:3']) &&
+        (!('devCodeHtml' in data) || (data.devCodeHtml is string && data.devCodeHtml.size() <= 20000)) &&
+        validTimestamp(data.createdAt) &&
+        validTimestamp(data.updatedAt);
+    }
+
+    function isValidTask(data, userId) {
+      return data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.priority in ['LOW', 'MEDIUM', 'HIGH'] &&
+        data.done is bool &&
+        (!('dueLabel' in data) || (data.dueLabel is string && data.dueLabel.size() <= 40)) &&
+        validTimestamp(data.createdAt) &&
+        validTimestamp(data.updatedAt);
+    }
+
+    function isValidHabit(data, userId) {
+      return data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.schedule is string && data.schedule.size() >= 1 && data.schedule.size() <= 80 &&
+        data.completedToday is bool &&
+        data.totalCheckIns is int && data.totalCheckIns >= 0 && data.totalCheckIns <= 100000 &&
+        validTimestamp(data.createdAt) &&
+        validTimestamp(data.updatedAt);
+    }
+
+    function isValidGoal(data, userId) {
+      return data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.area is string && data.area.size() >= 1 && data.area.size() <= 80 &&
+        data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+        (!('targetLabel' in data) || (data.targetLabel is string && data.targetLabel.size() <= 120)) &&
+        validTimestamp(data.createdAt) &&
+        validTimestamp(data.updatedAt);
+    }
+
+    function isValidNote(data, userId) {
+      return data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.content is string && data.content.size() <= 10000 &&
+        (!('updatedLabel' in data) || (data.updatedLabel is string && data.updatedLabel.size() <= 40)) &&
+        validTimestamp(data.createdAt) &&
+        validTimestamp(data.updatedAt);
+    }
+
+    function isValidConversation(data, userId) {
+      return data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.modelLabel is string && data.modelLabel.size() >= 1 && data.modelLabel.size() <= 100 &&
+        data.languageCode is string && data.languageCode.size() >= 1 && data.languageCode.size() <= 12 &&
+        (!('updatedLabel' in data) || (data.updatedLabel is string && data.updatedLabel.size() <= 40)) &&
+        validTimestamp(data.createdAt) &&
+        validTimestamp(data.updatedAt);
+    }
+
+    function isValidMessage(data, userId) {
+      return data.userId == userId &&
+        data.role in ['user', 'system_notice', 'assistant'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 8000 &&
+        (!('timestampLabel' in data) || (data.timestampLabel is string && data.timestampLabel.size() <= 40)) &&
+        validTimestamp(data.createdAt);
+    }
+
+    function isValidTimetableSlot(data, userId) {
+      return data.userId == userId &&
+        data.day is string && data.day.size() >= 1 && data.day.size() <= 30 &&
+        data.time is string && data.time.size() >= 1 && data.time.size() <= 40 &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80 &&
+        (!('focus' in data) || (data.focus is string && data.focus.size() <= 140)) &&
+        validTimestamp(data.createdAt) &&
+        validTimestamp(data.updatedAt);
+    }
+
+    function isValidScript(data, userId) {
+      return data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.format is string && data.format.size() >= 1 && data.format.size() <= 40 &&
+        (!('hook' in data) || (data.hook is string && data.hook.size() <= 1000)) &&
+        (!('body' in data) || (data.body is string && data.body.size() <= 15000)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 3000)) &&
+        (!('hashtags' in data) || (data.hashtags is string && data.hashtags.size() <= 500)) &&
+        (!('thumbnailConcept' in data) || (data.thumbnailConcept is string && data.thumbnailConcept.size() <= 1000)) &&
+        (!('updatedLabel' in data) || (data.updatedLabel is string && data.updatedLabel.size() <= 40)) &&
+        validTimestamp(data.createdAt) &&
+        validTimestamp(data.updatedAt);
+    }
+
+    function isValidIdea(data, userId) {
+      return data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.format is string && data.format.size() >= 1 && data.format.size() <= 40 &&
+        data.plannedDay is string && data.plannedDay.size() >= 1 && data.plannedDay.size() <= 40 &&
+        data.status in ['Idea', 'Scripting', 'Filming', 'Ready'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        validTimestamp(data.createdAt) &&
+        validTimestamp(data.updatedAt);
+    }
+
+    function isValidUpload(data, userId) {
+      return data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 5000)) &&
+        (!('tags' in data) || (data.tags is string && data.tags.size() <= 500)) &&
+        data.privacyStatus in ['private', 'unlisted', 'public'] &&
+        data.madeForKids is bool &&
+        (!('channelId' in data) || (data.channelId is string && data.channelId.size() <= 100)) &&
+        (!('channelTitle' in data) || (data.channelTitle is string && data.channelTitle.size() <= 120)) &&
+        data.videoDisplayName is string && data.videoDisplayName.size() >= 1 && data.videoDisplayName.size() <= 200 &&
+        data.videoSizeBytes is int && data.videoSizeBytes >= 0 &&
+        data.status in ['APPROVED', 'UPLOADING', 'UPLOADED', 'FAILED'] &&
+        (!('youtubeVideoId' in data) || (data.youtubeVideoId is string && data.youtubeVideoId.size() <= 64)) &&
+        (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 500)) &&
+        (!('approvedAtLabel' in data) || (data.approvedAtLabel is string && data.approvedAtLabel.size() <= 40)) &&
+        validTimestamp(data.createdAt) &&
+        validTimestamp(data.updatedAt);
+    }
+
+    function isValidActivity(data, userId) {
+      return data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        (!('detail' in data) || (data.detail is string && data.detail.size() <= 200)) &&
+        data.section is string && data.section.size() >= 1 && data.section.size() <= 40 &&
+        (!('timestampLabel' in data) || (data.timestampLabel is string && data.timestampLabel.size() <= 40)) &&
+        validTimestamp(data.createdAt);
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'displayName', 'darkTheme', 'language', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'email', 'roleLabel', 'darkTheme', 'language',
+          'notificationsEnabled', 'aiProvider', 'selectedModelLabel', 'localEndpointUrl',
+          'selectedClassLevel', 'selectedSubject', 'completedChapterIds', 'selectedAspectRatio',
+          'devCodeHtml', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserWorkspace(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        isValidUserWorkspace(incoming(), userId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'roleLabel', 'darkTheme', 'language',
+          'notificationsEnabled', 'aiProvider', 'selectedModelLabel', 'localEndpointUrl',
+          'selectedClassLevel', 'selectedSubject', 'completedChapterIds', 'selectedAspectRatio',
+          'devCodeHtml', 'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /tasks/{taskId} {
+        allow get: if isOwner(userId) && isValidId(taskId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(taskId) &&
+          incoming().keys().hasAll(['userId', 'title', 'category', 'priority', 'done', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'category', 'priority', 'done', 'dueLabel', 'createdAt', 'updatedAt']) &&
+          isValidTask(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(taskId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidTask(incoming(), userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'priority', 'done', 'dueLabel', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(taskId);
+      }
+
+      match /habits/{habitId} {
+        allow get: if isOwner(userId) && isValidId(habitId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(habitId) &&
+          incoming().keys().hasAll(['userId', 'title', 'schedule', 'completedToday', 'totalCheckIns', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'schedule', 'completedToday', 'totalCheckIns', 'createdAt', 'updatedAt']) &&
+          isValidHabit(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(habitId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidHabit(incoming(), userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'schedule', 'completedToday', 'totalCheckIns', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(habitId);
+      }
+
+      match /goals/{goalId} {
+        allow get: if isOwner(userId) && isValidId(goalId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(goalId) &&
+          incoming().keys().hasAll(['userId', 'title', 'area', 'progressPercent', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'area', 'progressPercent', 'targetLabel', 'createdAt', 'updatedAt']) &&
+          isValidGoal(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(goalId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidGoal(incoming(), userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'area', 'progressPercent', 'targetLabel', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(goalId);
+      }
+
+      match /notes/{noteId} {
+        allow get: if isOwner(userId) && isValidId(noteId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(noteId) &&
+          incoming().keys().hasAll(['userId', 'title', 'content', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'content', 'updatedLabel', 'createdAt', 'updatedAt']) &&
+          isValidNote(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(noteId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidNote(incoming(), userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'updatedLabel', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(noteId);
+      }
+
+      match /conversations/{conversationId} {
+        allow get: if isOwner(userId) && isValidId(conversationId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(conversationId) &&
+          incoming().keys().hasAll(['userId', 'title', 'modelLabel', 'languageCode', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'modelLabel', 'languageCode', 'updatedLabel', 'createdAt', 'updatedAt']) &&
+          isValidConversation(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(conversationId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidConversation(incoming(), userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'modelLabel', 'languageCode', 'updatedLabel', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(conversationId);
+
+        match /messages/{messageId} {
+          allow get: if isOwner(userId) && isValidId(messageId);
+          allow list: if isOwner(userId);
+          allow create: if isOwner(userId) && isValidId(messageId) &&
+            incoming().keys().hasAll(['userId', 'role', 'text', 'createdAt']) &&
+            incoming().keys().hasOnly(['userId', 'role', 'text', 'timestampLabel', 'createdAt']) &&
+            isValidMessage(incoming(), userId);
+          allow update: if false;
+          allow delete: if isOwner(userId) && isValidId(messageId);
+        }
+      }
+
+      match /timetable/{slotId} {
+        allow get: if isOwner(userId) && isValidId(slotId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(slotId) &&
+          incoming().keys().hasAll(['userId', 'day', 'time', 'subject', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'day', 'time', 'subject', 'focus', 'createdAt', 'updatedAt']) &&
+          isValidTimetableSlot(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(slotId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidTimetableSlot(incoming(), userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['day', 'time', 'subject', 'focus', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(slotId);
+      }
+
+      match /scripts/{scriptId} {
+        allow get: if isOwner(userId) && isValidId(scriptId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(scriptId) &&
+          incoming().keys().hasAll(['userId', 'title', 'format', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'format', 'hook', 'body', 'description', 'hashtags', 'thumbnailConcept', 'updatedLabel', 'createdAt', 'updatedAt']) &&
+          isValidScript(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(scriptId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidScript(incoming(), userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'format', 'hook', 'body', 'description', 'hashtags', 'thumbnailConcept', 'updatedLabel', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(scriptId);
+      }
+
+      match /ideas/{ideaId} {
+        allow get: if isOwner(userId) && isValidId(ideaId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(ideaId) &&
+          incoming().keys().hasAll(['userId', 'title', 'format', 'plannedDay', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'format', 'plannedDay', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+          isValidIdea(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(ideaId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidIdea(incoming(), userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'format', 'plannedDay', 'status', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(ideaId);
+      }
+
+      match /uploads/{uploadId} {
+        allow get: if isOwner(userId) && isValidId(uploadId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(uploadId) &&
+          incoming().keys().hasAll(['userId', 'title', 'privacyStatus', 'madeForKids', 'videoDisplayName', 'videoSizeBytes', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'description', 'tags', 'privacyStatus', 'madeForKids', 'channelId', 'channelTitle', 'videoDisplayName', 'videoSizeBytes', 'status', 'youtubeVideoId', 'errorMessage', 'approvedAtLabel', 'createdAt', 'updatedAt']) &&
+          isValidUpload(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(uploadId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidUpload(incoming(), userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'youtubeVideoId', 'errorMessage', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(uploadId);
+      }
+
+      match /activities/{activityId} {
+        allow get: if isOwner(userId) && isValidId(activityId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(activityId) &&
+          incoming().keys().hasAll(['userId', 'title', 'section', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'detail', 'section', 'timestampLabel', 'createdAt']) &&
+          isValidActivity(incoming(), userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(activityId);
+      }
+    }
+  }
+}
