@@ -16,22 +16,30 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -59,12 +67,16 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.AiProviderOption
+import com.example.data.AiProviderGateway
+import com.example.data.AiProviderStatus
 import com.example.data.NexoraTab
 import com.example.data.NexoraUiState
+import com.example.data.OrbMotionState
 import com.example.data.SearchableTool
 import com.example.data.StudyCurriculum
 import com.example.ui.components.NexoraAiOrb
@@ -75,12 +87,26 @@ import com.example.ui.components.StatusPill
 import com.example.ui.theme.NexoraThemeExtras
 import java.util.Calendar
 
+private data class HomeCapabilityItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val accentKey: String,
+    val tag: String,
+    val onClick: () -> Unit
+)
+
 @Composable
 fun HomeScreen(
     state: NexoraUiState,
+    gateway: AiProviderGateway,
     searchableTools: List<SearchableTool>,
     onSearchChange: (String) -> Unit,
     onNavigate: (NexoraTab, Int?) -> Unit,
+    onQuickAsk: (String) -> Unit,
+    onOpenConversation: (String) -> Unit,
+    onOpenModelManager: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleTask: (String) -> Unit,
     onRunAutomation: (String) -> Unit,
@@ -89,6 +115,7 @@ fun HomeScreen(
 ) {
     var showAutomateDialog by remember { mutableStateOf(false) }
     var goalInput by remember { mutableStateOf("") }
+    var quickAskText by remember { mutableStateOf("") }
 
     val greeting = remember {
         when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
@@ -110,10 +137,98 @@ fun HomeScreen(
     val completedCount = state.completedChapterIds.size
     val studyProgress = if (totalChapters > 0) completedCount.toFloat() / totalChapters else 0f
     val pendingTasks = state.tasks.filterNot { it.isDone }
-    val statusLabel = if (state.aiProvider == AiProviderOption.NONE) {
-        "OFFLINE WORKSPACE"
-    } else {
-        "${state.aiProvider.stageTag.uppercase()} · ${state.selectedModelLabel.uppercase().take(18)}"
+
+    val aiStatus = remember(state.aiProvider, state.selectedModelLabel, state.providerConfigs, state.localEndpointUrl) {
+        gateway.getStatus(state.aiProvider, state.selectedModelLabel, state.providerConfigs, state.localEndpointUrl)
+    }
+    val (statusLabel, statusDot) = when (aiStatus) {
+        is AiProviderStatus.Verified -> {
+            val scopeTag = if (aiStatus.isLocal) "LAN" else "CLOUD"
+            "READY · $scopeTag" to NexoraThemeExtras.colors.success
+        }
+        is AiProviderStatus.ConfiguredUntested -> {
+            val scopeTag = if (aiStatus.isLocal) "LAN" else "CLOUD"
+            "UNTESTED · $scopeTag" to NexoraThemeExtras.colors.warning
+        }
+        is AiProviderStatus.Failed -> "ERROR · CHECK MODELS" to NexoraThemeExtras.colors.danger
+        is AiProviderStatus.Disconnected -> "SETUP AI MODEL" to NexoraThemeExtras.colors.warning
+    }
+
+    val capabilities = remember(state.isAutomating) {
+        listOf(
+            HomeCapabilityItem(
+                id = "cap_image",
+                title = "Image Gen",
+                subtitle = "Create art & visuals",
+                icon = Icons.Outlined.Image,
+                accentKey = "blue",
+                tag = "cap_image_gen",
+                onClick = { onNavigate(NexoraTab.TOOLS, 2) }
+            ),
+            HomeCapabilityItem(
+                id = "cap_video",
+                title = "Video Studio",
+                subtitle = "Scripts & YouTube",
+                icon = Icons.Outlined.VideoLibrary,
+                accentKey = "silver",
+                tag = "cap_video_studio",
+                onClick = { onNavigate(NexoraTab.STUDIO, 0) }
+            ),
+            HomeCapabilityItem(
+                id = "cap_code",
+                title = "Code Assistant",
+                subtitle = "Build & preview HTML",
+                icon = Icons.Outlined.Code,
+                accentKey = "cyan",
+                tag = "cap_code_assistant",
+                onClick = { onNavigate(NexoraTab.TOOLS, 1) }
+            ),
+            HomeCapabilityItem(
+                id = "cap_docs",
+                title = "Document AI",
+                subtitle = "Analyze PDFs & files",
+                icon = Icons.Outlined.Description,
+                accentKey = "slate",
+                tag = "cap_doc_assistant",
+                onClick = { onNavigate(NexoraTab.AI, null) }
+            ),
+            HomeCapabilityItem(
+                id = "cap_voice",
+                title = "Voice Mode",
+                subtitle = "Speak & listen live",
+                icon = Icons.Outlined.Mic,
+                accentKey = "blue",
+                tag = "cap_voice_assistant",
+                onClick = { onNavigate(NexoraTab.AI, null) }
+            ),
+            HomeCapabilityItem(
+                id = "cap_agents",
+                title = "AI Agents",
+                subtitle = "Auto-plan workspace",
+                icon = Icons.Outlined.SmartToy,
+                accentKey = "cyan",
+                tag = "cap_ai_agents",
+                onClick = { if (!state.isAutomating) showAutomateDialog = true }
+            ),
+            HomeCapabilityItem(
+                id = "cap_models",
+                title = "Model Manager",
+                subtitle = "Catalog & downloads",
+                icon = Icons.Outlined.Memory,
+                accentKey = "silver",
+                tag = "cap_model_manager",
+                onClick = onOpenModelManager
+            ),
+            HomeCapabilityItem(
+                id = "cap_study",
+                title = "Study Master",
+                subtitle = "CBSE tutor & quizzes",
+                icon = Icons.Outlined.School,
+                accentKey = "blue",
+                tag = "cap_study_master",
+                onClick = { onNavigate(NexoraTab.STUDY, 0) }
+            )
+        )
     }
 
     LazyColumn(
@@ -121,41 +236,84 @@ fun HomeScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Top Header
+        // Brand Header with Profile & Settings
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "$greeting, ${state.profile.displayName}",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    StatusPill(
-                        label = statusLabel,
-                        dotColor = if (state.aiProvider == AiProviderOption.NONE) NexoraThemeExtras.colors.warning else NexoraThemeExtras.colors.success
-                    )
-                }
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.testTag("home_settings_button")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Settings,
-                        contentDescription = "Open Settings",
-                        tint = MaterialTheme.colorScheme.onBackground
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, NexoraThemeExtras.colors.cardBorder),
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        NexoraAsyncBanner(
+                            drawableRes = R.drawable.ic_nexora_logo,
+                            contentDescription = "NEXORA AI brand logo",
+                            height = 40.dp,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "NEXORA AI",
+                            style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 0.8.sp),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1
+                        )
+                        StatusPill(
+                            label = statusLabel,
+                            dotColor = statusDot,
+                            backgroundColor = Color.Transparent
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, NexoraThemeExtras.colors.cardBorder),
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable { onNavigate(NexoraTab.PROFILE, null) }
+                            .testTag("home_profile_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = state.profile.displayName.take(1).uppercase().ifBlank { "E" },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("home_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "Open Settings",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
                 }
             }
         }
 
-        // Hero AI Orb Banner
+        // Welcome & Hero Assistant Card
         item {
             val shape = RoundedCornerShape(24.dp)
             Surface(
@@ -172,7 +330,7 @@ fun HomeScreen(
                     NexoraAsyncBanner(
                         drawableRes = R.drawable.img_nexora_hero,
                         contentDescription = "NEXORA ambient background",
-                        height = 178.dp
+                        height = 172.dp
                     )
                     Box(
                         modifier = Modifier
@@ -180,9 +338,9 @@ fun HomeScreen(
                             .background(
                                 Brush.horizontalGradient(
                                     colors = listOf(
-                                        Color(0xFF0A0E17).copy(alpha = 0.92f),
-                                        Color(0xFF0A0E17).copy(alpha = 0.72f),
-                                        Color(0xFF0A0E17).copy(alpha = 0.28f)
+                                        Color(0xFF0A0D12).copy(alpha = 0.94f),
+                                        Color(0xFF0A0D12).copy(alpha = 0.78f),
+                                        Color(0xFF0A0D12).copy(alpha = 0.34f)
                                     )
                                 )
                             )
@@ -190,20 +348,22 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(18.dp),
+                            .padding(20.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "NEXORA AI",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF93C5FD)
+                                text = "$greeting, ${state.profile.displayName}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color(0xFFB8C3D2),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "One AI.\nEvery Possibility.",
+                                text = "What would you like to build today?",
                                 style = MaterialTheme.typography.headlineMedium,
-                                color = Color(0xFFF1F5F9)
+                                color = Color(0xFFF3F6FA)
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             Row(
@@ -211,114 +371,249 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "Open Live Assistant",
+                                    text = "Launch AI Assistant",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = Color(0xFF60A5FA)
+                                    color = Color(0xFF8AB4F8)
                                 )
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
                                     contentDescription = null,
-                                    tint = Color(0xFF60A5FA),
+                                    tint = Color(0xFF8AB4F8),
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Provider: ${state.aiProvider.label}",
+                                text = state.selectedModelLabel.ifBlank { state.aiProvider.label },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF94A3B8),
+                                color = Color(0xFF98A3B3),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
-                        NexoraAiOrb(size = 82.dp, subtle = true)
+                        NexoraAiOrb(
+                            size = 76.dp,
+                            subtle = true,
+                            orbState = when {
+                                aiStatus is AiProviderStatus.Failed -> OrbMotionState.ERROR
+                                state.isAiStreaming -> OrbMotionState.THINKING
+                                else -> OrbMotionState.IDLE
+                            },
+                            reducedMotion = state.reducedMotionEnabled
+                        )
                     }
                 }
             }
         }
 
-        // Quick AI Workspace Automation Card
+        // Intelligent AI Quick Ask Bar
+        item {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, NexoraThemeExtras.colors.cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = NexoraThemeExtras.colors.accentBlue,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    OutlinedTextField(
+                        value = quickAskText,
+                        onValueChange = { quickAskText = it },
+                        placeholder = {
+                            Text(
+                                "Ask Nexora AI anything...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = NexoraThemeExtras.colors.textMuted
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(
+                            onSend = {
+                                val trimmed = quickAskText.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    onQuickAsk(trimmed)
+                                    quickAskText = ""
+                                }
+                            }
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("home_quick_ask_input")
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = if (quickAskText.isNotBlank()) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = quickAskText.isNotBlank()) {
+                                val trimmed = quickAskText.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    onQuickAsk(trimmed)
+                                    quickAskText = ""
+                                }
+                            }
+                            .testTag("home_quick_ask_send")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Send,
+                                contentDescription = "Send prompt to AI Chat",
+                                tint = if (quickAskText.isNotBlank()) MaterialTheme.colorScheme.onPrimary
+                                else NexoraThemeExtras.colors.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Recently Used Quick Strip
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    QuickActionPill(
+                        label = "New Chat",
+                        icon = Icons.Outlined.ChatBubbleOutline,
+                        onClick = { onNavigate(NexoraTab.AI, null) }
+                    )
+                }
+                item {
+                    QuickActionPill(
+                        label = "Models",
+                        icon = Icons.Outlined.Memory,
+                        onClick = onOpenModelManager
+                    )
+                }
+                item {
+                    QuickActionPill(
+                        label = "Automate",
+                        icon = Icons.Outlined.AutoFixHigh,
+                        onClick = { if (!state.isAutomating) showAutomateDialog = true }
+                    )
+                }
+                item {
+                    QuickActionPill(
+                        label = "Dev Lab",
+                        icon = Icons.Outlined.Code,
+                        onClick = { onNavigate(NexoraTab.TOOLS, 1) }
+                    )
+                }
+                item {
+                    QuickActionPill(
+                        label = "Studio",
+                        icon = Icons.Outlined.VideoLibrary,
+                        onClick = { onNavigate(NexoraTab.STUDIO, 0) }
+                    )
+                }
+            }
+        }
+
+        // AI Capabilities Bento Grid (2 columns x 4 rows)
+        item {
+            SectionHeader(
+                title = "AI Capabilities",
+                subtitle = "Specialized workspaces inside NEXORA AI"
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                capabilities.chunked(2).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { item ->
+                            val accent = when (item.accentKey) {
+                                "cyan" -> NexoraThemeExtras.colors.accentCyan
+                                "silver" -> NexoraThemeExtras.colors.textSecondary
+                                "slate" -> NexoraThemeExtras.colors.accentViolet
+                                else -> NexoraThemeExtras.colors.accentBlue
+                            }
+                            CapabilityCard(
+                                title = item.title,
+                                subtitle = item.subtitle,
+                                icon = item.icon,
+                                accent = accent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag(item.tag),
+                                onClick = item.onClick
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Model Management Shortcut Card
         item {
             NexoraCard(
-                onClick = { if (!state.isAutomating) showAutomateDialog = true },
-                borderColor = NexoraThemeExtras.colors.accentCyan.copy(alpha = 0.45f),
+                onClick = onOpenModelManager,
                 contentPadding = 14.dp,
-                modifier = Modifier.testTag("home_automate_card")
+                modifier = Modifier.testTag("home_model_manager_card")
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .background(NexoraThemeExtras.colors.accentCyan.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = NexoraThemeExtras.colors.accentBlue.copy(alpha = 0.12f),
+                        modifier = Modifier.size(44.dp)
                     ) {
-                        if (state.isAutomating) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        } else {
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Outlined.AutoFixHigh,
-                                contentDescription = "Automate workspace",
-                                tint = NexoraThemeExtras.colors.accentCyan
+                                imageVector = Icons.Outlined.Memory,
+                                contentDescription = "Model Manager",
+                                tint = NexoraThemeExtras.colors.accentBlue,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("AI Workspace Automation", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            if (state.isAutomating) "Creating tasks, study slots, notes & creator ideas..."
-                            else "Give one goal to auto-fill Tasks, Study Schedule, Notes & Video Ideas",
+                            text = "Model Manager",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "${state.aiProvider.stageTag} · ${state.selectedModelLabel.ifBlank { state.aiProvider.defaultModel }}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = NexoraThemeExtras.colors.textSecondary
+                            color = NexoraThemeExtras.colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
                         contentDescription = null,
-                        tint = NexoraThemeExtras.colors.accentCyan
+                        tint = NexoraThemeExtras.colors.textSecondary,
+                        modifier = Modifier.size(18.dp)
                     )
-                }
-
-                state.lastAutomationReport?.let { report ->
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = NexoraThemeExtras.colors.success.copy(alpha = 0.10f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(report.summary, style = MaterialTheme.typography.bodySmall)
-                                val summaryCounts = buildList {
-                                    if (report.createdTasks > 0) add("${report.createdTasks} tasks")
-                                    if (report.createdNotes > 0) add("${report.createdNotes} notes")
-                                    if (report.createdSlots > 0) add("${report.createdSlots} slots")
-                                    if (report.createdIdeas > 0) add("${report.createdIdeas} ideas")
-                                    if (report.createdScripts > 0) add("${report.createdScripts} scripts")
-                                }.joinToString(" · ")
-                                if (summaryCounts.isNotBlank()) {
-                                    Text(
-                                        text = "Added: $summaryCounts",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = NexoraThemeExtras.colors.success
-                                    )
-                                }
-                            }
-                            TextButton(onClick = onClearAutomationReport) { Text("OK") }
-                        }
-                    }
                 }
             }
         }
 
-        // Tool Search
+        // Workspace Search
         item {
             OutlinedTextField(
                 value = state.searchQuery,
@@ -391,54 +686,126 @@ fun HomeScreen(
             }
         }
 
-        // Quick Access Modules (2x2 Grid)
-        item {
-            SectionHeader(title = "Workspaces", subtitle = "Jump directly into any NEXORA module")
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                QuickModuleCard(
-                    title = "AI Assistant",
-                    subtitle = "Files, voice & live chat",
-                    icon = Icons.Outlined.AutoAwesome,
-                    accent = NexoraThemeExtras.colors.accentBlue,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("shortcut_ai"),
-                    onClick = { onNavigate(NexoraTab.AI, null) }
-                )
-                QuickModuleCard(
-                    title = "Study Master",
-                    subtitle = "CBSE AI Tutor & Quiz",
-                    icon = Icons.Outlined.School,
-                    accent = NexoraThemeExtras.colors.accentViolet,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("shortcut_study"),
-                    onClick = { onNavigate(NexoraTab.STUDY, 0) }
-                )
+        // Automation status card (only shown when automating or report exists)
+        if (state.isAutomating || state.lastAutomationReport != null) {
+            item {
+                NexoraCard(
+                    borderColor = NexoraThemeExtras.colors.accentBlue.copy(alpha = 0.4f),
+                    contentPadding = 14.dp
+                ) {
+                    if (state.isAutomating) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                "AI Agents are planning your tasks, schedule & creator ideas...",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                    state.lastAutomationReport?.let { report ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(report.summary, style = MaterialTheme.typography.bodySmall)
+                                val summaryCounts = buildList {
+                                    if (report.createdTasks > 0) add("${report.createdTasks} tasks")
+                                    if (report.createdNotes > 0) add("${report.createdNotes} notes")
+                                    if (report.createdSlots > 0) add("${report.createdSlots} slots")
+                                    if (report.createdIdeas > 0) add("${report.createdIdeas} ideas")
+                                    if (report.createdScripts > 0) add("${report.createdScripts} scripts")
+                                }.joinToString(" · ")
+                                if (summaryCounts.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "Added: $summaryCounts",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = NexoraThemeExtras.colors.success
+                                    )
+                                }
+                            }
+                            TextButton(onClick = onClearAutomationReport) { Text("Dismiss") }
+                        }
+                    }
+                }
             }
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                QuickModuleCard(
-                    title = "Creator Studio",
-                    subtitle = "AI Scripts & YouTube",
-                    icon = Icons.Outlined.VideoLibrary,
-                    accent = NexoraThemeExtras.colors.accentCyan,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("shortcut_studio"),
-                    onClick = { onNavigate(NexoraTab.STUDIO, 0) }
-                )
-                QuickModuleCard(
-                    title = "Tools & Labs",
-                    subtitle = "Tasks, AI Code & Art",
-                    icon = Icons.Outlined.Code,
-                    accent = NexoraThemeExtras.colors.success,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("shortcut_tools"),
-                    onClick = { onNavigate(NexoraTab.TOOLS, 0) }
-                )
+        }
+
+        // Recent Conversations
+        item {
+            SectionHeader(
+                title = "Recent Conversations",
+                subtitle = "${state.conversations.size} saved chats",
+                actionLabel = "Open AI",
+                onAction = { onNavigate(NexoraTab.AI, null) }
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            NexoraCard(contentPadding = 10.dp) {
+                if (state.conversations.isEmpty()) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("No conversations yet", style = MaterialTheme.typography.titleSmall)
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            "Type a question in the bar above to start your first conversation.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NexoraThemeExtras.colors.textSecondary
+                        )
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        state.conversations.take(4).forEach { convo ->
+                            val preview = convo.messages.lastOrNull()?.text
+                                ?.replace(Regex("[#*`]+"), "")
+                                ?.trim()
+                                .orEmpty()
+                                .ifBlank { "Empty conversation" }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onOpenConversation(convo.id) }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = NexoraThemeExtras.colors.accentBlue.copy(alpha = 0.12f),
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.ChatBubbleOutline,
+                                            contentDescription = null,
+                                            tint = NexoraThemeExtras.colors.accentBlue,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = convo.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = preview,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = NexoraThemeExtras.colors.textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = convo.updatedAt,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NexoraThemeExtras.colors.textMuted
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -462,28 +829,21 @@ fun HomeScreen(
                         )
                     }
                     Text(
-                        text = "$completedCount / $totalChapters chapters",
+                        text = "$completedCount / $totalChapters",
                         style = MaterialTheme.typography.labelLarge,
-                        color = NexoraThemeExtras.colors.accentViolet
+                        color = NexoraThemeExtras.colors.accentBlue
                     )
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 LinearProgressIndicator(
                     progress = { studyProgress },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
+                        .height(7.dp)
                         .clip(CircleShape),
-                    color = NexoraThemeExtras.colors.accentViolet,
+                    color = NexoraThemeExtras.colors.accentBlue,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
                     strokeCap = StrokeCap.Round
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = if (completedCount == 0) "Mark chapters complete in Study Master to track real progress."
-                    else "Synced with your active workspace.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NexoraThemeExtras.colors.textMuted
                 )
             }
         }
@@ -500,9 +860,9 @@ fun HomeScreen(
             NexoraCard(contentPadding = 10.dp) {
                 if (state.tasks.isEmpty()) {
                     Column(modifier = Modifier.padding(12.dp)) {
-                        Text("No tasks yet", style = MaterialTheme.typography.titleSmall)
+                        Text("All clear", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "Add tasks manually or use AI Workspace Automation above.",
+                            "Add tasks manually or launch AI Agents to generate a plan.",
                             style = MaterialTheme.typography.bodySmall,
                             color = NexoraThemeExtras.colors.textSecondary
                         )
@@ -523,7 +883,7 @@ fun HomeScreen(
                                 contentDescription = if (task.isDone) "Mark incomplete" else "Mark complete",
                                 tint = if (task.isDone) NexoraThemeExtras.colors.success
                                 else NexoraThemeExtras.colors.textMuted,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -545,111 +905,18 @@ fun HomeScreen(
                     }
                 }
             }
-        }
-
-        // Project Shortcuts
-        item {
-            SectionHeader(title = "Project Shortcuts", subtitle = "Real counts from your workspace")
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ShortcutStatChip(
-                    label = "Scripts",
-                    value = state.creatorScripts.size.toString(),
-                    icon = Icons.Outlined.VideoLibrary,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onNavigate(NexoraTab.STUDIO, 1) }
-                )
-                ShortcutStatChip(
-                    label = "Notes",
-                    value = state.notes.size.toString(),
-                    icon = Icons.Outlined.TaskAlt,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onNavigate(NexoraTab.TOOLS, 0) }
-                )
-                ShortcutStatChip(
-                    label = "Chats",
-                    value = state.conversations.size.toString(),
-                    icon = Icons.Outlined.AutoAwesome,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onNavigate(NexoraTab.AI, null) }
-                )
-            }
-        }
-
-        // Recent Activity
-        item {
-            SectionHeader(
-                title = "Recent Activity",
-                subtitle = "Recorded from your actions across AI, Study & Creator Studio"
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            NexoraCard {
-                if (state.activityLog.isEmpty()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.History,
-                            contentDescription = null,
-                            tint = NexoraThemeExtras.colors.textMuted,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = "No activity recorded yet. Actions across chat, notes, chapters, YouTube, and automation appear here.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NexoraThemeExtras.colors.textSecondary
-                        )
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        state.activityLog.take(5).forEach { entry ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .background(NexoraThemeExtras.colors.accentBlue, CircleShape)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = entry.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onBackground
-                                    )
-                                    if (entry.detail.isNotBlank()) {
-                                        Text(
-                                            text = entry.detail,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = NexoraThemeExtras.colors.textMuted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = entry.timestamp,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = NexoraThemeExtras.colors.textMuted
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 
     if (showAutomateDialog) {
         AlertDialog(
             onDismissRequest = { showAutomateDialog = false },
-            title = { Text("Automate Workspace with AI") },
+            title = { Text("AI Workspace Automation") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Enter one goal and NEXORA AI will create tailored Tasks, Study Slots, Notes, and Creator Ideas/Scripts automatically.",
+                        "Describe a goal and NEXORA AI will generate Tasks, Study Slots, Notes, and Creator Ideas automatically.",
                         style = MaterialTheme.typography.bodySmall,
                         color = NexoraThemeExtras.colors.textSecondary
                     )
@@ -657,7 +924,7 @@ fun HomeScreen(
                         value = goalInput,
                         onValueChange = { goalInput = it },
                         label = { Text("Goal or Weekly Plan") },
-                        placeholder = { Text("e.g., Crack Maths Trigonometry & launch 2 Shorts") },
+                        placeholder = { Text("e.g., Master Trigonometry & plan 2 Shorts") },
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -686,7 +953,42 @@ fun HomeScreen(
 }
 
 @Composable
-private fun QuickModuleCard(
+private fun QuickActionPill(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, NexoraThemeExtras.colors.cardBorder),
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = NexoraThemeExtras.colors.accentBlue,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun CapabilityCard(
     title: String,
     subtitle: String,
     icon: ImageVector,
@@ -699,23 +1001,35 @@ private fun QuickModuleCard(
         onClick = onClick,
         contentPadding = 14.dp
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .background(accent.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .background(accent.copy(alpha = 0.12f), RoundedCornerShape(11.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = accent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
             Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = accent,
-                modifier = Modifier.size(22.dp)
+                imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                contentDescription = null,
+                tint = NexoraThemeExtras.colors.textMuted,
+                modifier = Modifier.size(14.dp)
             )
         }
         Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onBackground,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -728,39 +1042,6 @@ private fun QuickModuleCard(
             color = NexoraThemeExtras.colors.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun ShortcutStatChip(
-    label: String,
-    value: String,
-    icon: ImageVector,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    NexoraCard(
-        modifier = modifier,
-        onClick = onClick,
-        contentPadding = 12.dp
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = NexoraThemeExtras.colors.accentBlue,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = NexoraThemeExtras.colors.textSecondary
         )
     }
 }

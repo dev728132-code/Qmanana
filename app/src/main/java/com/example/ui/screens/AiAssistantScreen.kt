@@ -1,12 +1,17 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -44,10 +49,15 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,8 +73,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -86,7 +98,9 @@ import com.example.data.NexoraUiState
 import com.example.ui.components.DisconnectedBanner
 import com.example.ui.components.NexoraAiOrb
 import com.example.ui.components.NexoraCard
+import com.example.ui.components.NexoraMarkdownText
 import com.example.ui.components.StatusPill
+import com.example.ui.components.ThinkingDotsIndicator
 import com.example.ui.theme.NexoraThemeExtras
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -101,6 +115,7 @@ fun AiAssistantScreen(
     onAttachUri: (Uri, Boolean) -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onSendPrompt: (String) -> Unit,
+    onStopGeneration: () -> Unit,
     onRegenerate: () -> Unit,
     onRunAutomation: (String) -> Unit,
     onClearAutomationReport: () -> Unit,
@@ -109,6 +124,7 @@ fun AiAssistantScreen(
     onQuickAddScript: (String, String) -> Unit,
     onOpenInDevLab: (String) -> Unit,
     onChangeLanguage: (AppLanguage) -> Unit,
+    onOpenModelManager: () -> Unit,
     onOpenSettings: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -124,6 +140,42 @@ fun AiAssistantScreen(
     var automateGoalText by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<ChatConversation?>(null) }
     var renameInput by remember { mutableStateOf("") }
+    var showVoiceRationaleDialog by remember { mutableStateOf(false) }
+    var isSpeakingTts by remember { mutableStateOf(false) }
+    var speakingMsgId by remember { mutableStateOf<String?>(null) }
+    var ttsReady by remember { mutableStateOf(false) }
+    var speechRate by remember { mutableFloatStateOf(1.0f) }
+
+    val ttsEngine = remember(context) {
+        var instance: TextToSpeech? = null
+        instance = TextToSpeech(context.applicationContext) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+            if (ttsReady) {
+                instance?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        isSpeakingTts = true
+                    }
+                    override fun onDone(utteranceId: String?) {
+                        isSpeakingTts = false
+                        speakingMsgId = null
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        isSpeakingTts = false
+                        speakingMsgId = null
+                    }
+                })
+            }
+        }
+        instance
+    }
+
+    DisposableEffect(ttsEngine) {
+        onDispose {
+            ttsEngine.stop()
+            ttsEngine.shutdown()
+        }
+    }
 
     val providerStatus = remember(
         state.aiProvider,
@@ -167,6 +219,29 @@ fun AiAssistantScreen(
             if (!spoken.isNullOrBlank()) {
                 promptText = if (promptText.isBlank()) spoken else "${promptText.trim()} $spoken"
             }
+        }
+    }
+
+    val launchSystemSpeechInput: () -> Unit = {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to NEXORA AI")
+        }
+        if (intent.resolveActivity(context.packageManager) != null) {
+            runCatching { voiceLauncher.launch(intent) }
+                .onFailure { onShowMessage("Voice input unavailable on this device.") }
+        } else {
+            onShowMessage("Speech recognition is not installed on this device.")
+        }
+    }
+
+    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchSystemSpeechInput()
+        } else {
+            onShowMessage("Microphone permission denied. Text chat stays fully available.")
         }
     }
 
@@ -228,13 +303,21 @@ fun AiAssistantScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            val (pillLabel, pillColor) = when (providerStatus) {
+                                is AiProviderStatus.Verified -> {
+                                    val scope = if (providerStatus.isLocal) "LAN" else "CLOUD"
+                                    "VERIFIED · $scope · ${providerStatus.providerLabel.uppercase().take(10)}" to NexoraThemeExtras.colors.success
+                                }
+                                is AiProviderStatus.ConfiguredUntested -> {
+                                    val scope = if (providerStatus.isLocal) "LAN" else "CLOUD"
+                                    "UNTESTED · $scope" to NexoraThemeExtras.colors.warning
+                                }
+                                is AiProviderStatus.Failed -> "ERROR · CHECK KEY" to NexoraThemeExtras.colors.danger
+                                is AiProviderStatus.Disconnected -> "SETUP NEEDED" to NexoraThemeExtras.colors.warning
+                            }
                             StatusPill(
-                                label = when (providerStatus) {
-                                    is AiProviderStatus.Ready -> "LIVE · ${providerStatus.providerLabel.uppercase()}"
-                                    is AiProviderStatus.Disconnected -> "SETUP NEEDED"
-                                },
-                                dotColor = if (providerStatus is AiProviderStatus.Ready)
-                                    NexoraThemeExtras.colors.success else NexoraThemeExtras.colors.warning
+                                label = pillLabel,
+                                dotColor = pillColor
                             )
                             Text(
                                 text = state.language.shortCode,
@@ -280,6 +363,43 @@ fun AiAssistantScreen(
                     }
                     item {
                         FilterChip(
+                            selected = speechRate != 1.0f,
+                            onClick = {
+                                speechRate = when {
+                                    speechRate < 1.0f -> 1.0f
+                                    speechRate < 1.25f -> 1.25f
+                                    else -> 0.85f
+                                }
+                                ttsEngine.setSpeechRate(speechRate)
+                                onShowMessage("Voice speed: ${speechRate}x")
+                            },
+                            label = {
+                                Text("TTS ${speechRate}x", style = MaterialTheme.typography.labelMedium)
+                            }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = onOpenModelManager,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Memory,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    "Models",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            modifier = Modifier.testTag("ai_models_chip")
+                        )
+                    }
+                    item {
+                        FilterChip(
                             selected = false,
                             onClick = onOpenSettings,
                             label = {
@@ -303,15 +423,38 @@ fun AiAssistantScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (providerStatus is AiProviderStatus.Disconnected) {
-                item(key = "disconnected_banner") {
-                    DisconnectedBanner(
-                        title = "AI setup required",
-                        body = providerStatus.reason,
-                        actionLabel = "Configure AI Keys",
-                        onAction = onOpenSettings
-                    )
+            when (providerStatus) {
+                is AiProviderStatus.Disconnected -> {
+                    item(key = "disconnected_banner") {
+                        DisconnectedBanner(
+                            title = "AI setup required",
+                            body = providerStatus.reason,
+                            actionLabel = "Configure AI Keys",
+                            onAction = onOpenSettings
+                        )
+                    }
                 }
+                is AiProviderStatus.Failed -> {
+                    item(key = "failed_banner") {
+                        DisconnectedBanner(
+                            title = "Last AI test failed",
+                            body = providerStatus.errorMessage,
+                            actionLabel = "Fix in Settings",
+                            onAction = onOpenSettings
+                        )
+                    }
+                }
+                is AiProviderStatus.ConfiguredUntested -> {
+                    item(key = "untested_banner") {
+                        DisconnectedBanner(
+                            title = "Provider not verified yet",
+                            body = "${providerStatus.note} You can send a message or tap Test Live in Settings to verify.",
+                            actionLabel = "Test Live",
+                            onAction = onOpenSettings
+                        )
+                    }
+                }
+                is AiProviderStatus.Verified -> Unit
             }
 
             state.lastAutomationReport?.let { report ->
@@ -357,7 +500,17 @@ fun AiAssistantScreen(
                             .padding(vertical = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        NexoraAiOrb(size = 86.dp)
+                        val orbState = when {
+                            isSpeakingTts -> com.example.data.OrbMotionState.SPEAKING
+                            state.isAiStreaming -> com.example.data.OrbMotionState.THINKING
+                            providerStatus is AiProviderStatus.Failed -> com.example.data.OrbMotionState.ERROR
+                            else -> com.example.data.OrbMotionState.IDLE
+                        }
+                        NexoraAiOrb(
+                            size = 86.dp,
+                            orbState = orbState,
+                            reducedMotion = state.reducedMotionEnabled
+                        )
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
                             text = "Ask NEXORA AI Anything",
@@ -401,11 +554,13 @@ fun AiAssistantScreen(
                     val isAssistant = msg.role == "assistant"
                     val isLastAi = messages.indexOf(msg) == lastAiIndex
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem(),
                         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
                     ) {
                         Surface(
-                            modifier = Modifier.widthIn(max = 330.dp),
+                            modifier = Modifier.widthIn(max = 336.dp),
                             shape = RoundedCornerShape(
                                 topStart = 18.dp,
                                 topEnd = 18.dp,
@@ -418,7 +573,7 @@ fun AiAssistantScreen(
                                 1.dp,
                                 when {
                                     isUser -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-                                    isAssistant -> NexoraThemeExtras.colors.accentBlue.copy(alpha = 0.35f)
+                                    isAssistant -> NexoraThemeExtras.colors.cardBorder
                                     else -> NexoraThemeExtras.colors.warning.copy(alpha = 0.38f)
                                 }
                             )
@@ -429,7 +584,7 @@ fun AiAssistantScreen(
                                         Icon(
                                             imageVector = if (isAssistant) Icons.Outlined.AutoAwesome else Icons.Outlined.CloudOff,
                                             contentDescription = null,
-                                            tint = if (isAssistant) NexoraThemeExtras.colors.accentCyan else NexoraThemeExtras.colors.warning,
+                                            tint = if (isAssistant) NexoraThemeExtras.colors.accentBlue else NexoraThemeExtras.colors.warning,
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -437,7 +592,7 @@ fun AiAssistantScreen(
                                             text = if (isAssistant) "NEXORA AI" else "Connection Notice",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = if (isAssistant) NexoraThemeExtras.colors.accentCyan else NexoraThemeExtras.colors.warning
+                                            color = if (isAssistant) NexoraThemeExtras.colors.accentBlue else NexoraThemeExtras.colors.warning
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(6.dp))
@@ -450,11 +605,23 @@ fun AiAssistantScreen(
                                         modifier = Modifier.padding(bottom = 4.dp)
                                     )
                                 }
-                                Text(
-                                    text = msg.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                                if (isAssistant) {
+                                    NexoraMarkdownText(
+                                        text = msg.text,
+                                        isStreaming = false,
+                                        onCopyCode = { code ->
+                                            clipboard.setText(AnnotatedString(code))
+                                            onShowMessage("Code copied to clipboard")
+                                        },
+                                        onOpenInDevLab = onOpenInDevLab
+                                    )
+                                } else {
+                                    Text(
+                                        text = msg.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                                 Spacer(modifier = Modifier.height(6.dp))
 
                                 if (isAssistant) {
@@ -533,6 +700,81 @@ fun AiAssistantScreen(
                                         color = NexoraThemeExtras.colors.textMuted
                                     )
                                     Row {
+                                        if (isAssistant) {
+                                            val isThisSpeaking = isSpeakingTts && speakingMsgId == msg.id
+                                            IconButton(
+                                                onClick = {
+                                                    if (isThisSpeaking) {
+                                                        ttsEngine.stop()
+                                                        isSpeakingTts = false
+                                                        speakingMsgId = null
+                                                    } else if (ttsReady) {
+                                                        ttsEngine.stop()
+                                                        val loc = if (state.language == AppLanguage.HINDI) {
+                                                            java.util.Locale("hi", "IN")
+                                                        } else {
+                                                            java.util.Locale.getDefault()
+                                                        }
+                                                        ttsEngine.language = loc
+                                                        ttsEngine.setSpeechRate(speechRate)
+                                                        speakingMsgId = msg.id
+                                                        isSpeakingTts = true
+                                                        ttsEngine.speak(
+                                                            msg.text.take(3500),
+                                                            TextToSpeech.QUEUE_FLUSH,
+                                                            null,
+                                                            msg.id
+                                                        )
+                                                    } else {
+                                                        onShowMessage("Text-to-speech engine is not available on this device.")
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("ai_tts_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isThisSpeaking) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
+                                                    contentDescription = if (isThisSpeaking) "Stop speaking" else "Read reply aloud",
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = if (isThisSpeaking) NexoraThemeExtras.colors.success else NexoraThemeExtras.colors.textSecondary
+                                                )
+                                            }
+                                        }
+                                        if (isUser) {
+                                            IconButton(
+                                                onClick = {
+                                                    promptText = msg.text
+                                                    onShowMessage("Loaded into composer — edit & resend")
+                                                },
+                                                modifier = Modifier.testTag("ai_edit_resend_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Edit,
+                                                    contentDescription = "Edit and resend message",
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = NexoraThemeExtras.colors.textSecondary
+                                                )
+                                            }
+                                        }
+                                        if (isAssistant) {
+                                            IconButton(
+                                                onClick = {
+                                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(Intent.EXTRA_SUBJECT, activeConvo?.title ?: "NEXORA AI Reply")
+                                                        putExtra(Intent.EXTRA_TEXT, msg.text)
+                                                    }
+                                                    context.startActivity(Intent.createChooser(shareIntent, "Share AI Response"))
+                                                },
+                                                modifier = Modifier.testTag("ai_share_reply_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Share,
+                                                    contentDescription = "Share reply",
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = NexoraThemeExtras.colors.textSecondary
+                                                )
+                                            }
+                                        }
                                         IconButton(
                                             onClick = {
                                                 clipboard.setText(AnnotatedString(msg.text))
@@ -569,31 +811,48 @@ fun AiAssistantScreen(
                 if (state.isAiStreaming) {
                     item(key = "streaming_bubble") {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem(),
                             horizontalArrangement = Arrangement.Start
                         ) {
                             Surface(
-                                modifier = Modifier.widthIn(max = 330.dp),
+                                modifier = Modifier.widthIn(max = 336.dp),
                                 shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 18.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, NexoraThemeExtras.colors.accentCyan.copy(alpha = 0.45f))
+                                border = BorderStroke(1.dp, NexoraThemeExtras.colors.accentBlue.copy(alpha = 0.40f))
                             ) {
                                 Column(modifier = Modifier.padding(12.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
-                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Icon(
+                                            imageVector = Icons.Outlined.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = NexoraThemeExtras.colors.accentBlue,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = "NEXORA AI · streaming live",
+                                            text = if (state.streamingDraftText.isBlank()) "NEXORA AI" else "NEXORA AI · streaming",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = NexoraThemeExtras.colors.accentCyan
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = NexoraThemeExtras.colors.accentBlue
                                         )
                                     }
-                                    if (state.streamingDraftText.isNotBlank()) {
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    if (state.streamingDraftText.isBlank()) {
+                                        ThinkingDotsIndicator(
+                                            label = "Thinking",
+                                            reducedMotion = state.reducedMotionEnabled
+                                        )
+                                    } else {
+                                        NexoraMarkdownText(
                                             text = state.streamingDraftText,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            isStreaming = true,
+                                            onCopyCode = { code ->
+                                                clipboard.setText(AnnotatedString(code))
+                                                onShowMessage("Code copied to clipboard")
+                                            },
+                                            onOpenInDevLab = onOpenInDevLab
                                         )
                                     }
                                 }
@@ -697,15 +956,19 @@ fun AiAssistantScreen(
                     )
                     IconButton(
                         onClick = {
-                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to NEXORA AI")
+                            if (isSpeakingTts) {
+                                ttsEngine.stop()
+                                isSpeakingTts = false
+                                speakingMsgId = null
                             }
-                            if (intent.resolveActivity(context.packageManager) != null) {
-                                runCatching { voiceLauncher.launch(intent) }
-                                    .onFailure { onShowMessage("Voice input unavailable on this device.") }
+                            val hasMic = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasMic) {
+                                launchSystemSpeechInput()
                             } else {
-                                onShowMessage("Speech recognition is not installed on this device.")
+                                showVoiceRationaleDialog = true
                             }
                         },
                         enabled = !state.isAiStreaming,
@@ -718,25 +981,40 @@ fun AiAssistantScreen(
                         )
                     }
                     val canSend = !state.isAiStreaming && (promptText.isNotBlank() || state.pendingAttachments.isNotEmpty())
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (canSend) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surfaceVariant
+                    if (state.isAiStreaming) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(NexoraThemeExtras.colors.danger)
+                                .clickable { onStopGeneration() }
+                                .testTag("ai_stop_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Stop,
+                                contentDescription = "Stop AI generation",
+                                tint = MaterialTheme.colorScheme.onError,
+                                modifier = Modifier.size(20.dp)
                             )
-                            .clickable(enabled = canSend) {
-                                val outgoing = promptText.ifBlank { "Please analyze the attached file(s)." }
-                                onSendPrompt(outgoing)
-                                promptText = ""
-                            }
-                            .testTag("ai_send_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (state.isAiStreaming) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        } else {
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (canSend) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                                )
+                                .clickable(enabled = canSend) {
+                                    val outgoing = promptText.ifBlank { "Please analyze the attached file(s)." }
+                                    onSendPrompt(outgoing)
+                                    promptText = ""
+                                }
+                                .testTag("ai_send_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.Send,
                                 contentDescription = "Send prompt to AI",
@@ -749,6 +1027,32 @@ fun AiAssistantScreen(
                 }
             }
         }
+    }
+
+    if (showVoiceRationaleDialog) {
+        AlertDialog(
+            onDismissRequest = { showVoiceRationaleDialog = false },
+            title = { Text("Enable Microphone for Voice Input") },
+            text = {
+                Text(
+                    "NEXORA AI only uses your microphone while you actively tap the voice button to transcribe your prompt into text. No background listening is used. If you decline, text chat keeps working normally.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showVoiceRationaleDialog = false
+                    recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }) {
+                    Text("Allow Microphone")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showVoiceRationaleDialog = false }) {
+                    Text("Not Now")
+                }
+            }
+        )
     }
 
     if (showAutomateDialog) {
@@ -886,15 +1190,29 @@ fun AiAssistantScreen(
         }
     }
 
-    if (showSetupDialog && providerStatus is AiProviderStatus.Disconnected) {
+    if (showSetupDialog && (providerStatus is AiProviderStatus.Disconnected || providerStatus is AiProviderStatus.Failed)) {
+        val reason = when (providerStatus) {
+            is AiProviderStatus.Disconnected -> providerStatus.reason
+            is AiProviderStatus.Failed -> providerStatus.errorMessage
+            else -> ""
+        }
+        val steps = when (providerStatus) {
+            is AiProviderStatus.Disconnected -> providerStatus.setupSteps
+            is AiProviderStatus.Failed -> listOf(
+                "Open Settings and check your API key, endpoint URL, and model ID.",
+                "Verify free-tier rate limits or network connectivity.",
+                "Tap Test Live to confirm the provider responds."
+            )
+            else -> emptyList()
+        }
         AlertDialog(
             onDismissRequest = { showSetupDialog = false },
             title = { Text("Configure AI Provider") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(providerStatus.reason, style = MaterialTheme.typography.bodySmall)
+                    Text(reason, style = MaterialTheme.typography.bodySmall)
                     Spacer(modifier = Modifier.height(4.dp))
-                    providerStatus.setupSteps.forEachIndexed { idx, step ->
+                    steps.forEachIndexed { idx, step ->
                         Text(
                             text = "${idx + 1}. $step",
                             style = MaterialTheme.typography.bodySmall,

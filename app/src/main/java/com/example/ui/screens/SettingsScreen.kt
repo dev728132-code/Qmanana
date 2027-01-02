@@ -21,12 +21,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Security
@@ -71,7 +74,9 @@ import com.example.ui.theme.NexoraThemeExtras
 fun SettingsScreen(
     state: NexoraUiState,
     onBack: () -> Unit,
+    onOpenModelManager: () -> Unit,
     onSetDarkTheme: (Boolean) -> Unit,
+    onSetReducedMotion: (Boolean) -> Unit,
     onSetLanguage: (AppLanguage) -> Unit,
     onSetNotifications: (Boolean) -> Unit,
     onSetAiProvider: (AiProviderOption, String, String) -> Unit,
@@ -99,10 +104,14 @@ fun SettingsScreen(
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
             }
             Text("Settings & AI Keys", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-            StatusPill(
-                label = state.aiProvider.stageTag.uppercase(),
-                dotColor = if (state.aiProvider == AiProviderOption.NONE) NexoraThemeExtras.colors.warning else NexoraThemeExtras.colors.success
-            )
+            val activeCfg = state.providerConfigs[state.aiProvider]
+            val headerBadge = when {
+                state.aiProvider == AiProviderOption.NONE -> "OFF" to NexoraThemeExtras.colors.warning
+                activeCfg?.lastTestedOk == true -> "VERIFIED" to NexoraThemeExtras.colors.success
+                activeCfg?.lastTestedOk == false -> "ERROR" to NexoraThemeExtras.colors.danger
+                else -> "UNTESTED" to NexoraThemeExtras.colors.warning
+            }
+            StatusPill(label = headerBadge.first, dotColor = headerBadge.second)
             Spacer(modifier = Modifier.width(8.dp))
         }
 
@@ -111,6 +120,41 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Model Manager Shortcut
+            item {
+                NexoraCard(
+                    onClick = onOpenModelManager,
+                    contentPadding = 14.dp,
+                    modifier = Modifier.testTag("settings_model_manager_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Memory,
+                            contentDescription = "Open Model Manager",
+                            tint = NexoraThemeExtras.colors.accentBlue
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Model Manager & Downloads", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Inspect bundled Open Ultron archive, switch models, or download HTTPS packages",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NexoraThemeExtras.colors.textSecondary
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                            contentDescription = null,
+                            tint = NexoraThemeExtras.colors.textMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
             // Live AI Provider Cards — each provider has its own independent saved credentials & endpoint link
             item {
                 SectionHeader(
@@ -194,6 +238,26 @@ fun SettingsScreen(
                             checked = state.isDarkTheme,
                             onCheckedChange = onSetDarkTheme,
                             modifier = Modifier.testTag("settings_theme_switch")
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Reduced Motion (Low-Power Orb)", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Uses a static graphite/chrome orb to save battery",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NexoraThemeExtras.colors.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = state.reducedMotionEnabled,
+                            onCheckedChange = onSetReducedMotion,
+                            modifier = Modifier.testTag("settings_reduced_motion_switch")
                         )
                     }
                 }
@@ -284,6 +348,41 @@ fun SettingsScreen(
                         Text("Clear All Local Data & Keys")
                     }
                 }
+                Spacer(modifier = Modifier.height(12.dp))
+                NexoraCard(contentPadding = 14.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = null,
+                            tint = NexoraThemeExtras.colors.accentBlue,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("About NEXORA AI & Developer", style = MaterialTheme.typography.titleSmall)
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        com.example.ai.NexoraAiService.DEVELOPER_IDENTITY_RESPONSE,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                NexoraCard(contentPadding = 14.dp) {
+                    Text("Open-Source Credits & Notice", style = MaterialTheme.typography.titleSmall)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "Companion routing, provider disclaimers (NVIDIA Nemotron / OpenRouter :free / Ollama LAN), and voice UX patterns are inspired by Open Ultron (Copyright 2026 Nitish, Apache License 2.0), a derivative of OpenJarvis (Stanford University Hazy Research & Scaling Intelligence Lab, arXiv:2605.17172, Apache License 2.0). Not affiliated with or endorsed by OpenJarvis or Stanford University.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NexoraThemeExtras.colors.textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "All AI replies come from the provider you configure — this app is not a newly trained standalone LLM.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NexoraThemeExtras.colors.textMuted
+                    )
+                }
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
@@ -354,10 +453,14 @@ private fun ProviderConfigCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(option.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f, fill = false))
-                    StatusPill(
-                        label = if (isActive) "ACTIVE" else option.stageTag.uppercase(),
-                        dotColor = if (isActive) NexoraThemeExtras.colors.success else NexoraThemeExtras.colors.accentBlue
-                    )
+                    val (pillText, pillColor) = when {
+                        option == AiProviderOption.NONE -> "OFF" to NexoraThemeExtras.colors.textMuted
+                        config.lastTestedOk == true -> "VERIFIED" to NexoraThemeExtras.colors.success
+                        config.lastTestedOk == false -> "ERROR" to NexoraThemeExtras.colors.danger
+                        isActive -> "UNTESTED" to NexoraThemeExtras.colors.warning
+                        else -> option.stageTag.uppercase() to NexoraThemeExtras.colors.accentBlue
+                    }
+                    StatusPill(label = pillText, dotColor = pillColor)
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
@@ -430,14 +533,15 @@ private fun ProviderConfigCard(
                         )
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             val presets = listOf(
-                                Triple("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
-                                Triple("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini"),
+                                Triple("NVIDIA Nemotron", "https://integrate.api.nvidia.com/v1", "nvidia/llama-3.1-nemotron-70b-instruct"),
+                                Triple("OpenRouter :free", "https://openrouter.ai/api/v1", "meta-llama/llama-3.3-70b-instruct:free"),
                                 Triple("Groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
+                                Triple("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
                                 Triple("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat")
                             )
                             items(presets) { (name, url, mdl) ->
                                 FilterChip(
-                                    selected = baseUrlDraft.trimEnd('/') == url,
+                                    selected = baseUrlDraft.trimEnd('/') == url && modelDraft == mdl,
                                     onClick = {
                                         baseUrlDraft = url
                                         modelDraft = mdl
@@ -446,16 +550,34 @@ private fun ProviderConfigCard(
                                 )
                             }
                         }
+                        Text(
+                            "Free tiers (NVIDIA Nemotron / OpenRouter :free) are rate-limited and provider-dependent — never unlimited. Keep keys personal.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NexoraThemeExtras.colors.textMuted
+                        )
                         OutlinedTextField(
                             value = baseUrlDraft,
                             onValueChange = { baseUrlDraft = it },
                             label = { Text("API Endpoint Link (Base URL)") },
-                            placeholder = { Text("https://api.openai.com/v1") },
+                            placeholder = { Text("https://integrate.api.nvidia.com/v1") },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("openai_url_input")
                         )
+                        if (com.example.data.AiEndpointRules.isLoopbackUrl(baseUrlDraft)) {
+                            Text(
+                                "Warning: 127.0.0.1/localhost points to this phone, not your PC. Use your PC's LAN IP or an HTTPS cloud endpoint.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NexoraThemeExtras.colors.danger
+                            )
+                        } else if (com.example.data.AiEndpointRules.isCleartextHttp(baseUrlDraft)) {
+                            Text(
+                                "Warning: Unencrypted HTTP URL — prefer HTTPS for remote servers.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NexoraThemeExtras.colors.warning
+                            )
+                        }
                         OutlinedTextField(
                             value = apiKeyDraft,
                             onValueChange = { apiKeyDraft = it },
@@ -492,17 +614,30 @@ private fun ProviderConfigCard(
                             value = baseUrlDraft,
                             onValueChange = { baseUrlDraft = it },
                             label = { Text("Ollama / Tunnel Endpoint Link") },
-                            placeholder = { Text("http://192.168.1.10:11434 or https://...") },
+                            placeholder = { Text("http://192.168.1.25:11434 or https://...") },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("ollama_url_input")
                         )
+                        if (com.example.data.AiEndpointRules.isLoopbackUrl(baseUrlDraft)) {
+                            Text(
+                                "Warning: 127.0.0.1/localhost points to this phone, not your PC. Use your PC's LAN IP (with OLLAMA_HOST=0.0.0.0) or an HTTPS tunnel.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NexoraThemeExtras.colors.danger
+                            )
+                        } else if (com.example.data.AiEndpointRules.isCleartextHttp(baseUrlDraft)) {
+                            Text(
+                                "Note: Cleartext HTTP is only recommended on your private home Wi-Fi LAN. Use HTTPS for remote tunnels.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NexoraThemeExtras.colors.warning
+                            )
+                        }
                         OutlinedTextField(
                             value = modelDraft,
                             onValueChange = { modelDraft = it },
                             label = { Text("Model Name") },
-                            placeholder = { Text("llama3.2 / qwen2.5") },
+                            placeholder = { Text("qwen3.5:2b / llama3.2") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )

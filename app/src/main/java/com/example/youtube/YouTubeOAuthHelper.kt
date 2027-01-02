@@ -127,9 +127,15 @@ object YouTubeOAuthHelper {
     }
 
     private fun mapApiErrorMessage(e: ApiException): String = when (e.statusCode) {
-        16 -> "Authorization was cancelled."
-        10 -> "OAuth client configuration mismatch (check Google Cloud OAuth consent & SHA-1)."
-        7 -> "Network error while contacting Google authorization services."
-        else -> e.localizedMessage ?: "Google authorization failed (code ${e.statusCode})."
+        16, 12501 -> "YouTube authorization was cancelled."
+        10 -> "OAuth client mismatch (code 10). Add this APK's SHA-1 fingerprint & package name (com.aistudio.nexoraai.vxkmpq) to Google Cloud OAuth Android client, or use API Key mode."
+        7 -> "Network error while contacting Google authorization services. Check internet and retry."
+        8 -> "Google authorization hit an internal error (code 8). Retry or switch to API Key / Direct Token mode."
+        17 -> "Google Play services API is unavailable on this device (code 17). Use API Key mode instead."
+        12500 -> "Google OAuth consent failed (code 12500). Confirm your Gmail is added as a Test User in OAuth Consent Screen and YouTube Data API v3 is enabled."
+        12502 -> "Sign-in is already in progress. Wait a moment and try again."
+        28444 -> "Google Cloud OAuth consent is unconfigured for this app (code 28444). Use API Key mode for read-only stats or configure OAuth Android client."
+        else -> e.localizedMessage?.takeIf { it.isNotBlank() }
+            ?: "Google authorization failed (code ${e.statusCode}). Try API Key + @handle mode or verify Google Cloud OAuth setup."
     }
 }

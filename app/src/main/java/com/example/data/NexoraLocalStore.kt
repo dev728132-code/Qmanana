@@ -50,10 +50,23 @@ class NexoraLocalStore(private val context: Context) {
 
     fun saveProviderConfig(option: AiProviderOption, config: AiProviderConfig): Map<AiProviderOption, AiProviderConfig> {
         val current = loadProviderConfigs().toMutableMap()
+        val prev = current[option]
+        val cleanKey = config.apiKey.trim()
+        val cleanUrl = config.baseUrl.trim()
+        val cleanModel = config.modelName.trim().ifBlank { option.defaultModel }
+        val credentialsChanged = prev == null ||
+            prev.apiKey != cleanKey ||
+            prev.baseUrl != cleanUrl ||
+            prev.modelName != cleanModel
+        // Clear stale verification if credentials, URL, or model changed
+        val resolvedOk = if (credentialsChanged && config.lastTestedOk == prev?.lastTestedOk) null else config.lastTestedOk
+        val resolvedMsg = if (credentialsChanged && config.lastTestMessage == prev?.lastTestMessage) "" else config.lastTestMessage
         current[option] = config.copy(
-            apiKey = config.apiKey.trim(),
-            baseUrl = config.baseUrl.trim(),
-            modelName = config.modelName.trim().ifBlank { option.defaultModel }
+            apiKey = cleanKey,
+            baseUrl = cleanUrl,
+            modelName = cleanModel,
+            lastTestedOk = resolvedOk,
+            lastTestMessage = resolvedMsg
         )
         val root = JSONObject()
         current.forEach { (opt, cfg) ->
@@ -81,9 +94,52 @@ class NexoraLocalStore(private val context: Context) {
             .commit()
     }
 
+    /**
+     * Persists verified public channel metadata only (NEVER stores OAuth access tokens).
+     */
+    fun saveVerifiedYouTubeChannel(channel: YouTubeChannelInfo?) {
+        if (channel == null || channel.canUpload) {
+            // Do not persist OAuth upload sessions; tokens remain in memory only.
+            if (channel == null) {
+                prefs.edit().remove("yt_verified_channel_json").commit()
+            }
+            return
+        }
+        val obj = JSONObject().apply {
+            put("channelId", channel.channelId)
+            put("title", channel.title)
+            put("handle", channel.handle)
+            put("thumbnailUrl", channel.thumbnailUrl)
+            if (channel.subscriberCount != null) put("subscriberCount", channel.subscriberCount)
+            if (channel.videoCount != null) put("videoCount", channel.videoCount)
+            put("connectionMode", channel.connectionMode)
+        }
+        prefs.edit().putString("yt_verified_channel_json", obj.toString()).commit()
+    }
+
+    fun loadVerifiedYouTubeChannel(): YouTubeChannelInfo? {
+        val raw = prefs.getString("yt_verified_channel_json", null) ?: return null
+        return runCatching {
+            val o = JSONObject(raw)
+            val id = o.optString("channelId")
+            if (id.isBlank()) return@runCatching null
+            YouTubeChannelInfo(
+                channelId = id,
+                title = o.optString("title", "YouTube Channel"),
+                handle = o.optString("handle", ""),
+                thumbnailUrl = o.optString("thumbnailUrl", ""),
+                subscriberCount = o.optString("subscriberCount").takeIf { it.isNotBlank() },
+                videoCount = o.optString("videoCount").takeIf { it.isNotBlank() },
+                canUpload = false,
+                connectionMode = o.optString("connectionMode", "API Key (Read-Only)")
+            )
+        }.getOrNull()
+    }
+
     fun loadState(): NexoraUiState {
         val hasFirebase = FirebaseApp.getApps(context).isNotEmpty()
         val isDark = prefs.getBoolean("is_dark_theme", true)
+        val reducedMotion = prefs.getBoolean("reduced_motion", false)
         val langName = prefs.getString("language", AppLanguage.ENGLISH.name) ?: AppLanguage.ENGLISH.name
         val language = AppLanguage.entries.firstOrNull { it.name == langName } ?: AppLanguage.ENGLISH
         val notifications = prefs.getBoolean("notifications", true)
@@ -126,9 +182,11 @@ class NexoraLocalStore(private val context: Context) {
         val activity = loadActivity()
         val gallery = loadGallery()
 
+        val savedYtChannel = loadVerifiedYouTubeChannel()
         return NexoraUiState(
             showSplash = true,
             isDarkTheme = isDark,
+            reducedMotionEnabled = reducedMotion,
             language = language,
             notificationsEnabled = notifications,
             aiProvider = provider,
@@ -148,6 +206,8 @@ class NexoraLocalStore(private val context: Context) {
             timetableSlots = timetable,
             creatorScripts = scripts,
             creatorIdeas = ideas,
+            youtubeChannel = savedYtChannel,
+            isYouTubeConnected = savedYtChannel != null,
             youtubeApiKeySaved = loadYouTubeApiKey(),
             youtubeChannelQuerySaved = loadYouTubeChannelQuery(),
             creativeGallery = gallery,
@@ -160,6 +220,7 @@ class NexoraLocalStore(private val context: Context) {
     fun saveState(state: NexoraUiState) {
         prefs.edit()
             .putBoolean("is_dark_theme", state.isDarkTheme)
+            .putBoolean("reduced_motion", state.reducedMotionEnabled)
             .putString("language", state.language.name)
             .putBoolean("notifications", state.notificationsEnabled)
             .putString("ai_provider", state.aiProvider.id)

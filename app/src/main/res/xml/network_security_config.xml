@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Allow HTTPS by default for all remote endpoints.
+  Cleartext HTTP is permitted only when explicitly configured by the user for a local LAN
+  development server (such as Ollama on http://192.168.x.x:11434), which is otherwise blocked
+  by Android 9+ default network security policy. The UI shows a clear warning for HTTP links.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

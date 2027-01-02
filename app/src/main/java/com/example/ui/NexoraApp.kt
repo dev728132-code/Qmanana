@@ -2,9 +2,15 @@ package com.example.ui
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -86,6 +92,7 @@ import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CreatorStudioScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.ModelManagerScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SplashScreen
@@ -208,9 +215,12 @@ fun NexoraRoot(onThemeChanged: (Boolean) -> Unit) {
 
             AnimatedVisibility(
                 visible = showSplash,
-                exit = fadeOut()
+                exit = fadeOut(tween(300))
             ) {
-                SplashScreen(onFinished = { showSplash = false })
+                SplashScreen(
+                    onFinished = { showSplash = false },
+                    reducedMotion = localStore.loadState().reducedMotionEnabled
+                )
             }
         }
     }
@@ -249,7 +259,9 @@ private fun NexoraWorkspaceShell(
         }
     }
 
-    BackHandler(enabled = !state.inSettings && state.currentTab != NexoraTab.HOME) {
+    val inOverlayScreen = state.inSettings || state.inModelManager
+
+    BackHandler(enabled = !inOverlayScreen && state.currentTab != NexoraTab.HOME) {
         viewModel.selectTab(NexoraTab.HOME)
     }
 
@@ -267,7 +279,7 @@ private fun NexoraWorkspaceShell(
                 )
             },
             bottomBar = {
-                if (!useRail && !state.inSettings) {
+                if (!useRail && !inOverlayScreen) {
                     NexoraBottomNavBar(
                         currentTab = state.currentTab,
                         onSelectTab = { viewModel.selectTab(it) }
@@ -281,7 +293,7 @@ private fun NexoraWorkspaceShell(
                     .padding(innerPadding)
                     .statusBarsPadding()
             ) {
-                if (useRail && !state.inSettings) {
+                if (useRail && !inOverlayScreen) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface,
                         modifier = Modifier
@@ -316,11 +328,22 @@ private fun NexoraWorkspaceShell(
                         .fillMaxSize()
                         .widthIn(max = 780.dp)
 
-                    if (state.inSettings) {
+                    if (state.inModelManager) {
+                        ModelManagerScreen(
+                            state = state,
+                            onBack = { viewModel.closeModelManager() },
+                            onApplyAndTestModel = viewModel::applyAndTestModel,
+                            onOpenSettings = viewModel::openSettings,
+                            onShowMessage = showSnackbar,
+                            modifier = contentModifier.navigationBarsPadding()
+                        )
+                    } else if (state.inSettings) {
                         SettingsScreen(
                             state = state,
                             onBack = { viewModel.closeSettings() },
+                            onOpenModelManager = viewModel::openModelManager,
                             onSetDarkTheme = viewModel::setDarkTheme,
+                            onSetReducedMotion = viewModel::setReducedMotion,
                             onSetLanguage = viewModel::setLanguage,
                             onSetNotifications = viewModel::setNotifications,
                             onSetAiProvider = viewModel::setAiProvider,
@@ -331,13 +354,42 @@ private fun NexoraWorkspaceShell(
                             modifier = contentModifier.navigationBarsPadding()
                         )
                     } else {
-                        Crossfade(targetState = state.currentTab, label = "nexora_tab_crossfade") { tab ->
+                        AnimatedContent(
+                            targetState = state.currentTab,
+                            transitionSpec = {
+                                if (state.reducedMotionEnabled) {
+                                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                                } else {
+                                    val forward = targetState.ordinal >= initialState.ordinal
+                                    (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                                        slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { width ->
+                                            if (forward) width / 16 else -width / 16
+                                        }) togetherWith
+                                        (fadeOut(tween(180)) +
+                                            slideOutHorizontally(tween(180)) { width ->
+                                                if (forward) -width / 20 else width / 20
+                                            })
+                                }
+                            },
+                            label = "nexora_tab_transition"
+                        ) { tab ->
                             when (tab) {
                                 NexoraTab.HOME -> HomeScreen(
                                     state = state,
+                                    gateway = viewModel.aiGateway,
                                     searchableTools = viewModel.searchableTools,
                                     onSearchChange = viewModel::updateSearchQuery,
                                     onNavigate = viewModel::selectTab,
+                                    onQuickAsk = { prompt ->
+                                        viewModel.createNewConversation()
+                                        viewModel.selectTab(NexoraTab.AI)
+                                        viewModel.sendPromptDraft(prompt)
+                                    },
+                                    onOpenConversation = { convoId ->
+                                        viewModel.selectConversation(convoId)
+                                        viewModel.selectTab(NexoraTab.AI)
+                                    },
+                                    onOpenModelManager = viewModel::openModelManager,
                                     onOpenSettings = viewModel::openSettings,
                                     onToggleTask = viewModel::toggleTask,
                                     onRunAutomation = viewModel::runWorkspaceAutomation,
@@ -354,6 +406,7 @@ private fun NexoraWorkspaceShell(
                                     onAttachUri = viewModel::attachPickedUri,
                                     onRemoveAttachment = viewModel::removePendingAttachment,
                                     onSendPrompt = viewModel::sendPromptDraft,
+                                    onStopGeneration = viewModel::stopAiGeneration,
                                     onRegenerate = viewModel::regenerateLastResponse,
                                     onRunAutomation = viewModel::runWorkspaceAutomation,
                                     onClearAutomationReport = viewModel::clearAutomationReport,
@@ -366,6 +419,7 @@ private fun NexoraWorkspaceShell(
                                     },
                                     onOpenInDevLab = viewModel::sendCodeToDevLab,
                                     onChangeLanguage = viewModel::setLanguage,
+                                    onOpenModelManager = viewModel::openModelManager,
                                     onOpenSettings = viewModel::openSettings,
                                     onShowMessage = showSnackbar,
                                     modifier = contentModifier
@@ -435,6 +489,7 @@ private fun NexoraWorkspaceShell(
                                 NexoraTab.PROFILE -> ProfileScreen(
                                     state = state,
                                     onUpdateProfile = viewModel::updateProfile,
+                                    onOpenModelManager = viewModel::openModelManager,
                                     onOpenSettings = viewModel::openSettings,
                                     onExportData = exportJson,
                                     onSignOut = onSignOut,

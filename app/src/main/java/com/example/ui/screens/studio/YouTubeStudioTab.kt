@@ -108,7 +108,8 @@ fun YouTubeStudioTab(
 
     var showOAuthConsent by remember { mutableStateOf(false) }
     var showApprovalDialog by remember { mutableStateOf(false) }
-    var connectMethodTab by remember { mutableIntStateOf(0) } // 0 = Google OAuth, 1 = API Key + Handle, 2 = OAuth Token
+    val firebaseBundled = remember(context) { com.google.firebase.FirebaseApp.getApps(context).isNotEmpty() }
+    var connectMethodTab by remember { mutableIntStateOf(if (firebaseBundled) 0 else 1) } // 0 = Google OAuth, 1 = API Key + Handle, 2 = OAuth Token
 
     var ytApiKeyDraft by remember(state.youtubeApiKeySaved) { mutableStateOf(state.youtubeApiKeySaved) }
     var ytHandleDraft by remember(state.youtubeChannelQuerySaved) { mutableStateOf(state.youtubeChannelQuerySaved) }
@@ -204,13 +205,18 @@ fun YouTubeStudioTab(
                                     color = NexoraThemeExtras.colors.danger
                                 )
                             }
-                            if ("mismatch" in state.youtubeError.lowercase() || "sha-1" in state.youtubeError.lowercase()) {
+                            if ("mismatch" in state.youtubeError.lowercase() || "sha-1" in state.youtubeError.lowercase() ||
+                                "12500" in state.youtubeError || "28444" in state.youtubeError || "oauth" in state.youtubeError.lowercase()
+                            ) {
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    "Tip: In sideloaded/GitHub APKs, use 'API Key + @Handle' or 'Direct OAuth Token' below — both work immediately without SHA-1 Play Services restrictions.",
+                                    "Tip: In sideloaded/GitHub APKs, 'API Key + @Handle' or 'Direct OAuth Token' work immediately without Play Services SHA-1 setup.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = NexoraThemeExtras.colors.textSecondary
                                 )
+                                TextButton(onClick = { connectMethodTab = 1 }) {
+                                    Text("Switch to API Key + @Handle")
+                                }
                             }
                         }
                     }
@@ -299,8 +305,8 @@ fun YouTubeStudioTab(
                             OutlinedTextField(
                                 value = ytHandleDraft,
                                 onValueChange = { ytHandleDraft = it },
-                                label = { Text("Channel @handle or Channel ID (UC...)") },
-                                placeholder = { Text("@yourchannel or UC...") },
+                                label = { Text("Channel URL, @handle, ID (UC...), or Name") },
+                                placeholder = { Text("https://youtube.com/@yourchannel or @handle") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .fillMaxWidth()

@@ -25,6 +25,56 @@ data class PickedVideoMetadata(
     val mimeType: String
 )
 
+sealed interface YouTubeChannelQuery {
+    data class ByChannelId(val channelId: String) : YouTubeChannelQuery
+    data class ByHandle(val handle: String) : YouTubeChannelQuery
+    data class ByUsername(val username: String) : YouTubeChannelQuery
+    data class BySearch(val term: String) : YouTubeChannelQuery
+}
+
+fun parseYouTubeChannelQuery(raw: String): YouTubeChannelQuery? {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return null
+
+    // Strip protocol/query/fragment if the user pasted a full YouTube URL
+    val withoutQuery = trimmed.substringBefore('?').substringBefore('#').trimEnd('/')
+    val lower = withoutQuery.lowercase()
+    if ("youtube.com/" in lower || "youtu.be/" in lower) {
+        val path = withoutQuery.substringAfter("youtube.com/", missingDelimiterValue = "")
+            .ifBlank { withoutQuery.substringAfter("youtu.be/", missingDelimiterValue = "") }
+            .trimStart('/')
+        val segments = path.split('/').filter { it.isNotBlank() }
+        if (segments.isNotEmpty()) {
+            val first = segments[0]
+            val second = segments.getOrNull(1)
+            when {
+                first.startsWith("@") -> return YouTubeChannelQuery.ByHandle(first)
+                first.equals("channel", ignoreCase = true) && !second.isNullOrBlank() ->
+                    return YouTubeChannelQuery.ByChannelId(second)
+                first.equals("user", ignoreCase = true) && !second.isNullOrBlank() ->
+                    return YouTubeChannelQuery.ByUsername(second)
+                first.equals("c", ignoreCase = true) && !second.isNullOrBlank() ->
+                    return YouTubeChannelQuery.BySearch(second)
+                first.startsWith("UC") && first.length >= 20 ->
+                    return YouTubeChannelQuery.ByChannelId(first)
+                else -> return YouTubeChannelQuery.ByHandle("@${first.removePrefix("@")}")
+            }
+        }
+    }
+
+    if (withoutQuery.startsWith("UC") && withoutQuery.length >= 20 && !withoutQuery.contains(' ')) {
+        return YouTubeChannelQuery.ByChannelId(withoutQuery)
+    }
+    if (withoutQuery.startsWith("@")) {
+        val handle = withoutQuery.substringBefore('/').replace(" ", "")
+        return if (handle.length > 1) YouTubeChannelQuery.ByHandle(handle) else null
+    }
+    if (withoutQuery.contains(' ')) {
+        return YouTubeChannelQuery.BySearch(withoutQuery)
+    }
+    return YouTubeChannelQuery.ByHandle("@$withoutQuery")
+}
+
 class YouTubeApiService(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -84,31 +134,76 @@ class YouTubeApiService(
         withContext(Dispatchers.IO) {
             try {
                 val cleanKey = apiKey.trim()
-                val rawQuery = channelQuery.trim()
+                val parsed = parseYouTubeChannelQuery(channelQuery)
                 if (cleanKey.isBlank()) {
                     return@withContext Result.failure(IllegalStateException("Enter your YouTube Data API v3 key first."))
                 }
-                if (rawQuery.isBlank()) {
-                    return@withContext Result.failure(IllegalStateException("Enter your channel @handle or Channel ID (UC...)."))
+                if (parsed == null) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Enter your channel URL, @handle, Channel ID (UC...), or channel name.")
+                    )
                 }
                 val encodedKey = java.net.URLEncoder.encode(cleanKey, "UTF-8")
-                val url = when {
-                    rawQuery.startsWith("UC") && rawQuery.length >= 20 -> {
-                        val enc = java.net.URLEncoder.encode(rawQuery, "UTF-8")
-                        "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&id=$enc&key=$encodedKey"
-                    }
-                    else -> {
-                        val handle = if (rawQuery.startsWith("@")) rawQuery else "@$rawQuery"
-                        val enc = java.net.URLEncoder.encode(handle, "UTF-8")
-                        "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&forHandle=$enc&key=$encodedKey"
+
+                fun byId(id: String): Result<YouTubeChannelInfo> {
+                    val enc = java.net.URLEncoder.encode(id, "UTF-8")
+                    val url = "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&id=$enc&key=$encodedKey"
+                    return executeChannelRequest(Request.Builder().url(url).get().build(), canUpload = false, connectionMode = "API Key (Read-Only)")
+                }
+
+                fun byHandle(handle: String): Result<YouTubeChannelInfo> {
+                    val normalized = if (handle.startsWith("@")) handle else "@$handle"
+                    val enc = java.net.URLEncoder.encode(normalized, "UTF-8")
+                    val url = "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&forHandle=$enc&key=$encodedKey"
+                    return executeChannelRequest(Request.Builder().url(url).get().build(), canUpload = false, connectionMode = "API Key (Read-Only)")
+                }
+
+                fun byUsername(username: String): Result<YouTubeChannelInfo> {
+                    val enc = java.net.URLEncoder.encode(username, "UTF-8")
+                    val url = "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&forUsername=$enc&key=$encodedKey"
+                    return executeChannelRequest(Request.Builder().url(url).get().build(), canUpload = false, connectionMode = "API Key (Read-Only)")
+                }
+
+                fun bySearch(term: String): Result<YouTubeChannelInfo> {
+                    val enc = java.net.URLEncoder.encode(term, "UTF-8")
+                    val searchUrl = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=channel&maxResults=1&q=$enc&key=$encodedKey"
+                    client.newCall(Request.Builder().url(searchUrl).get().build()).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            return Result.failure(IllegalStateException(extractYouTubeError(resp.code, body)))
+                        }
+                        val items = JSONObject(body).optJSONArray("items")
+                        val first = items?.optJSONObject(0)
+                        val channelId = first?.optJSONObject("id")?.optString("channelId")
+                            ?: first?.optJSONObject("snippet")?.optString("channelId")
+                        if (channelId.isNullOrBlank()) {
+                            return Result.failure(
+                                IllegalStateException("No matching YouTube channel was found. Try pasting your exact @handle or full channel URL.")
+                            )
+                        }
+                        return byId(channelId)
                     }
                 }
-                val request = Request.Builder().url(url).get().build()
-                executeChannelRequest(
-                    request = request,
-                    canUpload = false,
-                    connectionMode = "API Key (Read-Only)"
-                )
+
+                fun isNotFoundError(err: Throwable?): Boolean =
+                    err?.message?.contains("No matching YouTube channel", ignoreCase = true) == true
+
+                when (parsed) {
+                    is YouTubeChannelQuery.ByChannelId -> byId(parsed.channelId)
+                    is YouTubeChannelQuery.ByUsername -> {
+                        val u = byUsername(parsed.username)
+                        if (u.isSuccess || !isNotFoundError(u.exceptionOrNull())) u else bySearch(parsed.username)
+                    }
+                    is YouTubeChannelQuery.ByHandle -> {
+                        val h = byHandle(parsed.handle)
+                        if (h.isSuccess || !isNotFoundError(h.exceptionOrNull())) return@withContext h
+                        val bare = parsed.handle.removePrefix("@")
+                        val u = byUsername(bare)
+                        if (u.isSuccess || !isNotFoundError(u.exceptionOrNull())) return@withContext u
+                        bySearch(bare)
+                    }
+                    is YouTubeChannelQuery.BySearch -> bySearch(parsed.term)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -274,10 +369,16 @@ class YouTubeApiService(
     }
 
     private fun extractYouTubeError(code: Int, rawBody: String): String {
-        val parsed = runCatching {
-            JSONObject(rawBody).optJSONObject("error")?.optString("message")
-        }.getOrNull()?.takeIf { it.isNotBlank() }
+        val errorObj = runCatching { JSONObject(rawBody).optJSONObject("error") }.getOrNull()
+        val parsed = errorObj?.optString("message")?.takeIf { it.isNotBlank() }
+        val reason = errorObj?.optJSONArray("errors")?.optJSONObject(0)?.optString("reason").orEmpty()
         return when {
+            reason.equals("keyInvalid", ignoreCase = true) ->
+                "Invalid YouTube Data API v3 key. Verify you copied the full key from Google Cloud Console."
+            reason.equals("accessNotConfigured", ignoreCase = true) ->
+                "YouTube Data API v3 is not enabled for this API key's Google Cloud project. Enable it in Cloud Console → APIs & Services."
+            reason.equals("quotaExceeded", ignoreCase = true) || code == 429 ->
+                "YouTube Data API daily quota exceeded. Try again tomorrow or check quota in Cloud Console."
             code == 401 -> "YouTube authorization expired or was revoked. Reconnect your channel."
             code == 403 && parsed != null -> "YouTube API permission/quota error (403): $parsed"
             parsed != null -> "YouTube API error ($code): $parsed"

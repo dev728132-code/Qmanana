@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Settings
@@ -54,6 +56,7 @@ import com.example.ui.theme.NexoraThemeExtras
 fun ProfileScreen(
     state: NexoraUiState,
     onUpdateProfile: (String, String) -> Unit,
+    onOpenModelManager: () -> Unit,
     onOpenSettings: () -> Unit,
     onExportData: () -> Unit,
     onSignOut: () -> Unit,
@@ -171,6 +174,53 @@ fun ProfileScreen(
         }
 
         item {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val firebaseReady = remember(ctx) { com.google.firebase.FirebaseApp.getApps(ctx).isNotEmpty() }
+            NexoraCard(contentPadding = 14.dp) {
+                Text("Diagnostics & Open-Source Attribution", style = MaterialTheme.typography.titleSmall)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Firebase config bundled: ${if (firebaseReady) "Yes" else "No (local/API-key mode)"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (firebaseReady) NexoraThemeExtras.colors.success else NexoraThemeExtras.colors.warning
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "Open Ultron & OpenJarvis (Apache-2.0, arXiv:2605.17172) attribution preserved in Settings → Open-Source Credits.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NexoraThemeExtras.colors.textSecondary
+                )
+            }
+        }
+
+        item {
+            NexoraCard(
+                onClick = onOpenModelManager,
+                contentPadding = 14.dp,
+                modifier = Modifier.testTag("profile_model_manager_card")
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Memory, contentDescription = null, tint = NexoraThemeExtras.colors.accentBlue)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Model Manager", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Active: ${state.selectedModelLabel.ifBlank { state.aiProvider.defaultModel }}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NexoraThemeExtras.colors.textSecondary
+                        )
+                    }
+                    Icon(
+                        Icons.AutoMirrored.Outlined.ArrowForward,
+                        contentDescription = null,
+                        tint = NexoraThemeExtras.colors.textMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        item {
             NexoraCard(onClick = onOpenSettings, contentPadding = 14.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Settings, contentDescription = null, tint = NexoraThemeExtras.colors.accentBlue)
@@ -183,6 +233,12 @@ fun ProfileScreen(
                             color = NexoraThemeExtras.colors.textSecondary
                         )
                     }
+                    Icon(
+                        Icons.AutoMirrored.Outlined.ArrowForward,
+                        contentDescription = null,
+                        tint = NexoraThemeExtras.colors.textMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }

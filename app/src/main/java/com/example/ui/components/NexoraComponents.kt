@@ -153,31 +153,79 @@ fun StatusPill(
 fun NexoraAiOrb(
     modifier: Modifier = Modifier,
     size: Dp = 88.dp,
-    subtle: Boolean = false
+    subtle: Boolean = false,
+    orbState: com.example.data.OrbMotionState = com.example.data.OrbMotionState.IDLE,
+    reducedMotion: Boolean = false
 ) {
-    val transition = rememberInfiniteTransition(label = "nexora_orb")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (subtle) 9000 else 6500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "orb_phase"
-    )
-    val pulse by transition.animateFloat(
-        initialValue = 0.90f,
-        targetValue = 1.04f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3200),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "orb_pulse"
-    )
+    val cycleMs = when (orbState) {
+        com.example.data.OrbMotionState.IDLE -> if (subtle) 9500 else 7200
+        com.example.data.OrbMotionState.LISTENING -> 2600
+        com.example.data.OrbMotionState.THINKING -> 1600
+        com.example.data.OrbMotionState.SPEAKING -> 1900
+        com.example.data.OrbMotionState.ERROR -> 4200
+    }
+    val pulseMs = when (orbState) {
+        com.example.data.OrbMotionState.LISTENING -> 950
+        com.example.data.OrbMotionState.THINKING -> 1100
+        com.example.data.OrbMotionState.SPEAKING -> 700
+        else -> 3200
+    }
 
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
-    val tertiary = MaterialTheme.colorScheme.tertiary
+    val phase: Float
+    val pulse: Float
+    if (reducedMotion) {
+        phase = 0.65f
+        pulse = 1.0f
+    } else {
+        val transition = rememberInfiniteTransition(label = "nexora_orb_${orbState.name}")
+        phase = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = cycleMs, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "orb_phase"
+        ).value
+        pulse = transition.animateFloat(
+            initialValue = when (orbState) {
+                com.example.data.OrbMotionState.LISTENING -> 0.88f
+                com.example.data.OrbMotionState.SPEAKING -> 0.90f
+                else -> 0.93f
+            },
+            targetValue = when (orbState) {
+                com.example.data.OrbMotionState.LISTENING -> 1.08f
+                com.example.data.OrbMotionState.SPEAKING -> 1.09f
+                com.example.data.OrbMotionState.THINKING -> 1.05f
+                else -> 1.03f
+            },
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = pulseMs),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "orb_pulse"
+        ).value
+    }
+
+    val chrome = Color(0xFFD8DEE9)
+    val graphite = Color(0xFF2B313C)
+    val primary = when (orbState) {
+        com.example.data.OrbMotionState.IDLE -> MaterialTheme.colorScheme.primary
+        com.example.data.OrbMotionState.LISTENING -> NexoraThemeExtras.colors.accentCyan
+        com.example.data.OrbMotionState.THINKING -> NexoraThemeExtras.colors.accentViolet
+        com.example.data.OrbMotionState.SPEAKING -> NexoraThemeExtras.colors.success
+        com.example.data.OrbMotionState.ERROR -> NexoraThemeExtras.colors.danger
+    }
+    val secondary = when (orbState) {
+        com.example.data.OrbMotionState.ERROR -> NexoraThemeExtras.colors.warning
+        com.example.data.OrbMotionState.IDLE -> MaterialTheme.colorScheme.secondary
+        else -> chrome
+    }
+    val tertiary = when (orbState) {
+        com.example.data.OrbMotionState.IDLE -> MaterialTheme.colorScheme.tertiary
+        com.example.data.OrbMotionState.ERROR -> graphite
+        else -> MaterialTheme.colorScheme.primary
+    }
 
     Canvas(modifier = modifier.size(size)) {
         val center = Offset(this.size.width / 2f, this.size.height / 2f)
@@ -187,7 +235,7 @@ fun NexoraAiOrb(
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    primary.copy(alpha = if (subtle) 0.28f else 0.42f),
+                    primary.copy(alpha = if (subtle) 0.28f else 0.44f),
                     secondary.copy(alpha = 0.14f),
                     Color.Transparent
                 ),
@@ -212,14 +260,14 @@ fun NexoraAiOrb(
                     center.y - sin(phase) * coreR
                 )
             ),
-            radius = coreR * (0.96f + 0.04f * sin(phase)),
+            radius = coreR * (if (reducedMotion) 1f else 0.96f + 0.04f * sin(phase)),
             center = center
         )
 
-        // Inner specular highlight
+        // Inner specular highlight (metallic chrome sheen)
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(Color.White.copy(alpha = 0.55f), Color.Transparent),
+                colors = listOf(Color.White.copy(alpha = 0.58f), Color.Transparent),
                 center = Offset(center.x - coreR * 0.28f, center.y - coreR * 0.30f),
                 radius = coreR * 0.65f
             ),
@@ -230,18 +278,18 @@ fun NexoraAiOrb(
         // Precision orbital rings
         val strokeW = maxR * 0.032f
         drawArc(
-            color = Color.White.copy(alpha = 0.45f),
+            color = chrome.copy(alpha = 0.55f),
             startAngle = (phase * 57.29f) % 360f,
-            sweepAngle = 110f,
+            sweepAngle = if (orbState == com.example.data.OrbMotionState.THINKING) 140f else 110f,
             useCenter = false,
             style = Stroke(width = strokeW, cap = StrokeCap.Round),
             topLeft = Offset(center.x - maxR * 0.80f, center.y - maxR * 0.80f),
             size = androidx.compose.ui.geometry.Size(maxR * 1.60f, maxR * 1.60f)
         )
         drawArc(
-            color = tertiary.copy(alpha = 0.65f),
+            color = primary.copy(alpha = 0.72f),
             startAngle = ((-phase * 42f) + 180f) % 360f,
-            sweepAngle = 72f,
+            sweepAngle = if (orbState == com.example.data.OrbMotionState.SPEAKING) 120f else 72f,
             useCenter = false,
             style = Stroke(width = strokeW, cap = StrokeCap.Round),
             topLeft = Offset(center.x - maxR * 0.92f, center.y - maxR * 0.92f),
@@ -332,3 +380,79 @@ fun NexoraAsyncBanner(
         contentScale = ContentScale.Crop
     )
 }
+
+@Composable
+fun ThinkingDotsIndicator(
+    modifier: Modifier = Modifier,
+    label: String = "Thinking",
+    reducedMotion: Boolean = false
+) {
+    val accent = NexoraThemeExtras.colors.accentBlue
+    val alphaValues = if (reducedMotion) {
+        listOf(0.85f, 0.55f, 0.35f)
+    } else {
+        val transition = rememberInfiniteTransition(label = "thinking_dots")
+        listOf(0, 180, 360).map { delay ->
+            transition.animateFloat(
+                initialValue = 0.25f,
+                targetValue = 1.0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 650, delayMillis = delay, easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "dot_$delay"
+            ).value
+        }
+    }
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = NexoraThemeExtras.colors.textSecondary
+        )
+        alphaValues.forEach { a ->
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .background(accent.copy(alpha = a), CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
+fun SkeletonShimmerCard(
+    modifier: Modifier = Modifier,
+    height: Dp = 72.dp,
+    reducedMotion: Boolean = false
+) {
+    val baseColor = MaterialTheme.colorScheme.surfaceVariant
+    val shimmerAlpha = if (reducedMotion) {
+        0.55f
+    } else {
+        val transition = rememberInfiniteTransition(label = "skeleton_shimmer")
+        transition.animateFloat(
+            initialValue = 0.38f,
+            targetValue = 0.78f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "shimmer_alpha"
+        ).value
+    }
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height),
+        shape = RoundedCornerShape(18.dp),
+        color = baseColor.copy(alpha = shimmerAlpha),
+        border = BorderStroke(1.dp, NexoraThemeExtras.colors.cardBorderSubtle)
+    ) {}
+}
+

@@ -60,6 +60,19 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Run unit tests
+        run: |
+          set -o pipefail
+          if ! ./gradlew :app:testDebugUnitTest \
+            --no-daemon \
+            --max-workers=2 \
+            --no-configuration-cache \
+            -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" 2>&1 | tee gradle_test.log; then
+            echo "=== TEST FAILURE SUMMARY ==="
+            grep -E "FAILED|FAILURE:|What went wrong:|AssertionError" -A 3 gradle_test.log | tail -n 60 || true
+            exit 1
+          fi
+
       - name: Build Debug APK
         run: |
           set -o pipefail
@@ -74,11 +87,16 @@ jobs:
             exit 1
           fi
 
-      - name: Prepare APK for download
+      - name: Prepare and validate APK for download
         run: |
           mkdir -p apk-output
-          cp app/build/outputs/apk/debug/app-debug.apk apk-output/NEXORA-AI-debug.apk
-          ls -lh apk-output/NEXORA-AI-debug.apk
+          SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
+          OUT_APK="apk-output/NEXORA-AI-debug.apk"
+          test -s "$SRC_APK" || { echo "ERROR: Built APK is missing or empty at $SRC_APK"; exit 1; }
+          cp "$SRC_APK" "$OUT_APK"
+          test -s "$OUT_APK" || { echo "ERROR: Copied APK is missing or empty at $OUT_APK"; exit 1; }
+          echo "Verified APK path: $OUT_APK"
+          ls -lh "$OUT_APK"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

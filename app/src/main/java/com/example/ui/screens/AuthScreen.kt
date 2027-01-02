@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +19,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.Lock
@@ -29,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +42,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -43,9 +51,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
+import com.example.R
 import com.example.auth.onGoogleSignInClicked
 import com.example.ui.components.NexoraAiOrb
+import com.example.ui.components.NexoraAsyncBanner
 import com.example.ui.components.NexoraCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.NexoraThemeExtras
@@ -63,6 +74,11 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val entranceAlpha = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        entranceAlpha.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
+    }
 
     Box(
         modifier = modifier
@@ -77,33 +93,53 @@ fun AuthScreen(
                 )
             )
             .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 20.dp),
+            .navigationBarsPadding(),
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 460.dp),
+                .widthIn(max = 460.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 24.dp)
+                .alpha(entranceAlpha.value),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             StatusPill(
-                label = "NEXORA AI · WORKSPACE",
+                label = "NEXORA AI · SECURE ACCESS",
                 dotColor = NexoraThemeExtras.colors.accentBlue
             )
 
-            NexoraAiOrb(size = 112.dp)
+            Box(contentAlignment = Alignment.Center) {
+                NexoraAiOrb(size = 116.dp, subtle = true)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, NexoraThemeExtras.colors.cardBorder),
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    NexoraAsyncBanner(
+                        drawableRes = R.drawable.ic_nexora_logo,
+                        contentDescription = "NEXORA AI emblem",
+                        height = 46.dp,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                    )
+                }
+            }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "NEXORA AI",
-                    style = MaterialTheme.typography.displayLarge,
-                    color = MaterialTheme.colorScheme.onBackground
+                    text = "Welcome to NEXORA AI",
+                    style = MaterialTheme.typography.headlineLarge.copy(letterSpacing = (-0.4).sp),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Sign in with Google to sync your conversations, Study Master progress, tasks, notes, and creator drafts securely.",
+                    text = "Your refined workspace for AI chat, study mastery, code labs, and creator studio — synced securely with Google Sign-In.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = NexoraThemeExtras.colors.textSecondary,
                     textAlign = TextAlign.Center
@@ -116,13 +152,13 @@ fun AuthScreen(
                     title = "Private Cloud Sync",
                     subtitle = "Per-user isolated Firestore collections"
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 AuthFeatureRow(
                     icon = Icons.Outlined.Sync,
-                    title = "Cross-Session History",
-                    subtitle = "AI chat history, study chapters & task lists persist"
+                    title = "Continuous Workspace",
+                    subtitle = "Conversations, notes, study chapters & drafts stay in sync"
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 AuthFeatureRow(
                     icon = Icons.Outlined.Lock,
                     title = "Zero Hardcoded Keys",
@@ -134,11 +170,11 @@ fun AuthScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    color = NexoraThemeExtras.colors.accentBlue.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, NexoraThemeExtras.colors.accentBlue.copy(alpha = 0.35f))
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, NexoraThemeExtras.colors.cardBorder)
                 ) {
                     Text(
-                        text = "Cloud Sync is not configured in this build (google-services.json omitted). All Study, Creator Studio, Notes, Tasks, and Lab tools work right now in Local Workspace.",
+                        text = "Cloud Sync is not configured in this build (google-services.json omitted). Every tool, Study Master, Creator Studio, and AI provider setup works right now in Local Workspace.",
                         style = MaterialTheme.typography.bodySmall,
                         color = NexoraThemeExtras.colors.textSecondary,
                         modifier = Modifier.padding(12.dp)
@@ -168,7 +204,7 @@ fun AuthScreen(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
-                        color = NexoraThemeExtras.colors.danger.copy(alpha = 0.12f),
+                        color = NexoraThemeExtras.colors.danger.copy(alpha = 0.10f),
                         border = BorderStroke(1.dp, NexoraThemeExtras.colors.danger.copy(alpha = 0.35f))
                     ) {
                         Text(
@@ -214,7 +250,7 @@ fun AuthScreen(
                 ) {
                     if (isLoading) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(20.dp),
                             color = MaterialTheme.colorScheme.onPrimary,
                             strokeWidth = 2.dp
                         )
@@ -225,6 +261,12 @@ fun AuthScreen(
                     }
                 }
             }
+
+            Text(
+                text = "Built by Divyanshu Sir · NEXORA AI",
+                style = MaterialTheme.typography.labelSmall,
+                color = NexoraThemeExtras.colors.textMuted
+            )
         }
     }
 }
@@ -236,12 +278,20 @@ private fun AuthFeatureRow(
     subtitle: String
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = NexoraThemeExtras.colors.accentBlue,
-            modifier = Modifier.size(20.dp)
-        )
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = NexoraThemeExtras.colors.accentBlue.copy(alpha = 0.12f),
+            modifier = Modifier.size(36.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = NexoraThemeExtras.colors.accentBlue,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
         Spacer(modifier = Modifier.width(12.dp))
         Column {
             Text(title, style = MaterialTheme.typography.titleSmall)

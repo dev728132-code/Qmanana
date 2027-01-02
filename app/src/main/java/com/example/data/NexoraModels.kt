@@ -17,6 +17,14 @@ enum class AppLanguage(val displayName: String, val shortCode: String) {
     HINGLISH("Hinglish", "HI-EN")
 }
 
+enum class OrbMotionState(val label: String) {
+    IDLE("Standby"),
+    LISTENING("Listening"),
+    THINKING("Thinking"),
+    SPEAKING("Speaking"),
+    ERROR("Attention needed")
+}
+
 enum class AiProviderOption(
     val id: String,
     val label: String,
@@ -46,21 +54,21 @@ enum class AiProviderOption(
     ),
     OPENAI_COMPATIBLE(
         id = "openai_compatible",
-        label = "OpenAI / OpenRouter / Groq / Link",
-        description = "Any OpenAI-compatible API key & endpoint URL (OpenAI, OpenRouter, Groq, DeepSeek, custom proxy).",
+        label = "NVIDIA / OpenRouter / OpenAI / Groq",
+        description = "Any OpenAI-compatible API key & URL — NVIDIA Nemotron free tier, OpenRouter :free, Groq, OpenAI, or DeepSeek.",
         requiresCredentials = true,
-        stageTag = "Any AI",
-        defaultModel = "gpt-4o-mini",
-        defaultBaseUrl = "https://api.openai.com/v1"
+        stageTag = "Cloud API",
+        defaultModel = "nvidia/llama-3.1-nemotron-70b-instruct",
+        defaultBaseUrl = "https://integrate.api.nvidia.com/v1"
     ),
     LOCAL_OLLAMA(
         id = "local_ollama",
         label = "Ollama / Self-Hosted Link",
-        description = "Private LAN Ollama server or HTTPS tunnel URL with optional Bearer token.",
+        description = "PC LAN Ollama server or HTTPS tunnel URL (e.g. qwen3.5:2b). On Android never use 127.0.0.1.",
         requiresCredentials = false,
-        stageTag = "Self-Hosted",
-        defaultModel = "llama3.2",
-        defaultBaseUrl = "http://192.168.1.10:11434"
+        stageTag = "Local LAN",
+        defaultModel = "qwen3.5:2b",
+        defaultBaseUrl = ""
     ),
     NONE(
         id = "none",
@@ -309,10 +317,12 @@ data class NexoraUiState(
     val showSplash: Boolean = true,
     val currentTab: NexoraTab = NexoraTab.HOME,
     val inSettings: Boolean = false,
+    val inModelManager: Boolean = false,
     val activeStudySubTab: Int = 0,
     val activeStudioSubTab: Int = 0,
     val activeToolsSubTab: Int = 0,
     val isDarkTheme: Boolean = true,
+    val reducedMotionEnabled: Boolean = false,
     val language: AppLanguage = AppLanguage.ENGLISH,
     val notificationsEnabled: Boolean = true,
     val aiProvider: AiProviderOption = AiProviderOption.GEMINI_AI_LOGIC,

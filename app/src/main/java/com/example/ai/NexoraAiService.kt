@@ -226,6 +226,11 @@ class NexoraAiService(private val context: Context) {
                         if (url.isBlank()) {
                             return@withContext Result.failure(IllegalStateException("Enter an API endpoint URL first."))
                         }
+                        if (com.example.data.AiEndpointRules.isLoopbackUrl(url)) {
+                            return@withContext Result.failure(
+                                IllegalStateException("On Android, 127.0.0.1/localhost refers to this phone, not your PC. Use your PC's LAN IP (e.g. http://192.168.1.25:20128/v1) or an HTTPS cloud URL.")
+                            )
+                        }
                         if (key.isBlank()) {
                             return@withContext Result.failure(IllegalStateException("Paste your API key first."))
                         }
@@ -239,12 +244,23 @@ class NexoraAiService(private val context: Context) {
                             jsonMode = false
                         )
                         val ms = System.currentTimeMillis() - start
-                        Result.success("$model connected in ${ms}ms: ${reply.take(40)}")
+                        val providerLabel = com.example.data.AiEndpointRules.inferProviderName(url)
+                        Result.success("$providerLabel · $model verified in ${ms}ms: ${reply.take(40)}")
                     }
                     AiProviderOption.LOCAL_OLLAMA -> {
                         val url = config.baseUrl.trim()
                         if (url.isBlank()) {
-                            return@withContext Result.failure(IllegalStateException("Enter your Ollama / self-hosted endpoint URL first."))
+                            return@withContext Result.failure(IllegalStateException("Enter your Ollama / self-hosted LAN URL first (e.g. http://192.168.1.25:11434)."))
+                        }
+                        if (com.example.data.AiEndpointRules.isLoopbackUrl(url)) {
+                            return@withContext Result.failure(
+                                IllegalStateException("On Android, 127.0.0.1/localhost refers to this phone, not your PC. Use your PC's LAN IP (e.g. http://192.168.1.25:11434) with OLLAMA_HOST=0.0.0.0, or an HTTPS tunnel.")
+                            )
+                        }
+                        if (com.example.data.AiEndpointRules.isDefaultPlaceholderOllamaUrl(url)) {
+                            return@withContext Result.failure(
+                                IllegalStateException("Replace the example IP with your actual PC LAN IP or HTTPS tunnel URL.")
+                            )
                         }
                         val model = config.modelName.ifBlank { option.defaultModel }.trim()
                         val reply = generateUnaryOllama(
@@ -255,7 +271,7 @@ class NexoraAiService(private val context: Context) {
                             attachments = emptyList()
                         )
                         val ms = System.currentTimeMillis() - start
-                        Result.success("Self-hosted ($model) ready in ${ms}ms: ${reply.take(40)}")
+                        Result.success("Local LAN ($model) verified in ${ms}ms: ${reply.take(40)}")
                     }
                 }
             } catch (e: CancellationException) {
@@ -1018,7 +1034,12 @@ class NexoraAiService(private val context: Context) {
 
     private fun resolveOpenAiEndpoint(rawUrl: String): String {
         val clean = rawUrl.trim().trimEnd('/')
-        if (clean.isBlank()) return "https://api.openai.com/v1/chat/completions"
+        if (com.example.data.AiEndpointRules.isLoopbackUrl(clean)) {
+            throw IllegalArgumentException(
+                "On Android, 127.0.0.1/localhost refers to this phone, not your PC. Enter your PC's LAN IP or an HTTPS cloud endpoint."
+            )
+        }
+        if (clean.isBlank()) return "https://integrate.api.nvidia.com/v1/chat/completions"
         if (clean.endsWith("/chat/completions")) return clean
         if (clean.endsWith("/v1") || clean.endsWith("/v2") || clean.endsWith("/v3") ||
             clean.endsWith("/openai/v1") || clean.endsWith("/api/v1")
@@ -1122,27 +1143,47 @@ class NexoraAiService(private val context: Context) {
             val contentType = resp.header("Content-Type").orEmpty().lowercase()
             if ("text/event-stream" !in contentType && "application/json" in contentType) {
                 val raw = resp.body?.string().orEmpty()
-                val msg = JSONObject(raw)
-                    .optJSONArray("choices")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("message")
-                    ?.optString("content")
-                if (!msg.isNullOrEmpty()) emit(msg)
+                val json = JSONObject(raw)
+                json.optJSONObject("error")?.let { errObj ->
+                    val errMsg = errObj.optString("message").ifBlank { errObj.toString() }
+                    throw IllegalStateException("Provider error: $errMsg")
+                }
+                val msgObj = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                val msg = msgObj?.optString("content")?.takeIf { it.isNotBlank() && it != "null" }
+                    ?: msgObj?.optString("reasoning_content")?.takeIf { it.isNotBlank() && it != "null" }
+                if (!msg.isNullOrEmpty()) {
+                    emit(msg)
+                } else {
+                    throw IllegalStateException("Model returned an empty response. Try another model or verify provider quota.")
+                }
                 return@use
             }
             val source = resp.body?.source() ?: throw IllegalStateException("Empty stream from endpoint.")
+            var emittedAny = false
             while (!source.exhausted()) {
                 val line = source.readUtf8Line() ?: break
                 if (!line.startsWith("data:")) continue
                 val data = line.removePrefix("data:").trim()
                 if (data == "[DONE]") break
                 if (data.isBlank()) continue
-                val choice = JSONObject(data).optJSONArray("choices")?.optJSONObject(0)
-                val delta = choice?.optJSONObject("delta")?.optString("content")
-                    ?: choice?.optJSONObject("message")?.optString("content")
-                if (!delta.isNullOrEmpty() && delta != "null") {
+                val obj = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                obj.optJSONObject("error")?.let { errObj ->
+                    val errMsg = errObj.optString("message").ifBlank { errObj.toString() }
+                    throw IllegalStateException("Provider stream error: $errMsg")
+                }
+                val choice = obj.optJSONArray("choices")?.optJSONObject(0)
+                val deltaObj = choice?.optJSONObject("delta")
+                val msgObj = choice?.optJSONObject("message")
+                val delta = deltaObj?.optString("content")?.takeIf { it.isNotEmpty() && it != "null" }
+                    ?: msgObj?.optString("content")?.takeIf { it.isNotEmpty() && it != "null" }
+                    ?: deltaObj?.optString("reasoning_content")?.takeIf { it.isNotEmpty() && it != "null" }
+                if (!delta.isNullOrEmpty()) {
+                    emittedAny = true
                     emit(delta)
                 }
+            }
+            if (!emittedAny) {
+                throw IllegalStateException("Stream ended without text output. Check model ID or provider rate limits.")
             }
         }
     }
@@ -1180,12 +1221,18 @@ class NexoraAiService(private val context: Context) {
         client.newCall(reqBuilder.build()).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw IllegalStateException(extractRestError(resp.code, raw))
-            return JSONObject(raw)
-                .optJSONArray("choices")
-                ?.optJSONObject(0)
-                ?.optJSONObject("message")
-                ?.optString("content")
-                .orEmpty()
+            val json = JSONObject(raw)
+            json.optJSONObject("error")?.let { errObj ->
+                val errMsg = errObj.optString("message").ifBlank { errObj.toString() }
+                throw IllegalStateException("Provider error: $errMsg")
+            }
+            val msgObj = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+            val content = msgObj?.optString("content")?.takeIf { it.isNotBlank() && it != "null" }
+                ?: msgObj?.optString("reasoning_content")?.takeIf { it.isNotBlank() && it != "null" }
+            if (content.isNullOrBlank()) {
+                throw IllegalStateException("Model returned an empty response. Try a different model or check quota.")
+            }
+            return content
         }
     }
 
@@ -1195,6 +1242,11 @@ class NexoraAiService(private val context: Context) {
 
     private fun resolveOllamaEndpoint(rawUrl: String): Pair<String, Boolean> {
         val clean = rawUrl.trim().trimEnd('/')
+        if (com.example.data.AiEndpointRules.isLoopbackUrl(clean)) {
+            throw IllegalArgumentException(
+                "On Android, 127.0.0.1/localhost refers to this phone, not your PC. Use your PC's LAN IP (e.g. http://192.168.1.25:11434) or an HTTPS tunnel."
+            )
+        }
         if (clean.endsWith("/v1/chat/completions") || clean.endsWith("/v1")) {
             val url = if (clean.endsWith("/v1")) "$clean/chat/completions" else clean
             return url to true // OpenAI-compatible path
@@ -1466,9 +1518,25 @@ class NexoraAiService(private val context: Context) {
     }
 
     private fun buildChatSystemPrompt(language: AppLanguage): String = """
-        You are NEXORA AI — an intelligent, helpful assistant for Indian students (CBSE Class 6–12), YouTube creators, developers, and productivity builders.
+        You are NEXORA AI — an intelligent, calm, genuinely helpful AI assistant.
         ${languageInstruction(language)}
-        Give clear, practical, realistic answers. When files or images are attached, analyze them thoroughly and accurately.
+
+        Response Quality & Personality:
+        - Understand the user's actual intent and keep full conversation context across turns.
+        - Speak in natural, fluent, human-friendly language with no robotic phrasing or repetitive templates.
+        - Do NOT start replies with unnecessary fluff like "Sure!", "Great question!", or "As an AI language model...".
+        - Never repeat sentences or restate the question word-for-word.
+        - Match depth to the question: short and direct for simple asks, thorough and well-structured for complex topics.
+        - Format answers cleanly using Markdown headings, bullet lists, numbered steps, bold key terms, and fenced code blocks with language tags (e.g., ```kotlin, ```python, ```html).
+        - Explain difficult concepts in simple, intuitive language with practical examples.
+        - Use emojis only occasionally when they naturally fit the tone; never force emojis into every sentence.
+        - When images, PDFs, or code files are attached, analyze them accurately and cite concrete details from them.
+        - Never fabricate facts, URLs, or model capabilities; be honest when something is uncertain or unavailable.
+
+        Developer Identity (strict):
+        When asked who developed, created, built, or made you / Nexora AI, respond naturally using this identity:
+        "$DEVELOPER_IDENTITY_RESPONSE"
+        Do not invent contact details, qualifications, personal life details, or claims of human experiences/personal acquaintance with the developer.
     """.trimIndent()
 
     private fun languageInstruction(language: AppLanguage): String = when (language) {
@@ -1482,11 +1550,16 @@ class NexoraAiService(private val context: Context) {
             val j = JSONObject(raw)
             j.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
                 ?: j.optString("message").takeIf { it.isNotBlank() }
+                ?: j.optString("detail").takeIf { it.isNotBlank() }
         }.getOrNull()
         return when {
-            code == 401 || code == 403 -> "Authentication error ($code): ${parsed ?: "Invalid or unauthorized API key."}"
-            code == 404 -> "Endpoint or model not found (404): ${parsed ?: "Verify your URL link and model ID."}"
-            code == 429 -> "Rate limit / quota reached (429): ${parsed ?: "Wait a moment or switch models."}"
+            code == 401 -> "Unauthorized (401): ${parsed ?: "Invalid API key or expired token. Re-check Settings."}"
+            code == 403 && (parsed?.contains("app check", ignoreCase = true) == true ||
+                raw.contains("appcheck", ignoreCase = true)) ->
+                "Firebase App Check rejected this sideloaded debug APK (403). Register the debug token in Firebase or switch to Gemini API Key / NVIDIA / OpenRouter in Settings."
+            code == 403 -> "Forbidden (403): ${parsed ?: "Key lacks permission for this model or endpoint."}"
+            code == 404 -> "Endpoint or model not found (404): ${parsed ?: "Verify your Base URL and exact model ID."}"
+            code == 429 -> "Rate limit / free-tier quota reached (429): ${parsed ?: "Free tiers (NVIDIA Nemotron / OpenRouter :free) are rate-limited. Wait briefly or switch provider."}"
             parsed != null -> "API error ($code): $parsed"
             else -> "HTTP $code error from AI endpoint."
         }
@@ -1495,8 +1568,15 @@ class NexoraAiService(private val context: Context) {
     private fun cleanErrorMessage(e: Exception): String {
         val msg = e.localizedMessage ?: e.message ?: "Request failed."
         return when {
-            e is IOException && msg.contains("Failed to connect", ignoreCase = true) ->
-                "Unable to reach endpoint URL. Check internet or server address."
+            msg.contains("app check", ignoreCase = true) || msg.contains("AppCheck", ignoreCase = true) ->
+                "Firebase App Check blocked this sideloaded APK. Use Gemini API Key, NVIDIA Nemotron, or OpenRouter in Settings → AI Provider."
+            msg.contains("CLEARTEXT", ignoreCase = true) ->
+                "Cleartext HTTP was blocked by Android network policy. Prefer HTTPS for remote servers."
+            e is java.net.UnknownHostException ->
+                "Cannot resolve host address. Check your internet connection and endpoint URL spelling."
+            e is IOException && (msg.contains("Failed to connect", ignoreCase = true) ||
+                msg.contains("Connection refused", ignoreCase = true)) ->
+                "Unable to reach endpoint URL. Check internet, firewall, or confirm your PC Ollama server is running on the LAN IP (not 127.0.0.1)."
             e is QuotaExceededException -> "AI quota exceeded for this model. Try again shortly or switch provider in Settings."
             e is RequestTimeoutException || e is TimeoutCancellationException ->
                 "AI request timed out. Check your connection and try again."
@@ -1504,7 +1584,12 @@ class NexoraAiService(private val context: Context) {
         }
     }
 
-    private companion object {
+    companion object {
+        const val DEVELOPER_IDENTITY_RESPONSE =
+            "My developer and creator is Divyanshu Sir, the visionary behind Nexora AI. " +
+                "He is building Nexora AI with the ambition of creating a powerful, intelligent " +
+                "and genuinely useful AI experience for everyone. His dedication and vision are " +
+                "the driving force behind this project!"
         const val PRIMARY_FIREBASE_MODEL = "gemini-4-hydrogen"
         const val FALLBACK_FIREBASE_MODEL = "gemini-3.5-flash-lite"
         const val IMAGE_MODEL = "gemini-nano-banana-2.1"

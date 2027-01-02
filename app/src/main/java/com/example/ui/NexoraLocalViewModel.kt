@@ -68,6 +68,7 @@ class NexoraLocalViewModel(
     )
 
     private var youtubeAccessToken: String? = null
+    private var activeStreamJob: kotlinx.coroutines.Job? = null
     private val _uiState = MutableStateFlow(
         localStore.loadState().copy(
             showSplash = false,
@@ -100,6 +101,7 @@ class NexoraLocalViewModel(
             state.copy(
                 currentTab = tab,
                 inSettings = false,
+                inModelManager = false,
                 activeStudySubTab = if (tab == NexoraTab.STUDY && subTab != null) subTab else state.activeStudySubTab,
                 activeStudioSubTab = if (tab == NexoraTab.STUDIO && subTab != null) subTab else state.activeStudioSubTab,
                 activeToolsSubTab = if (tab == NexoraTab.TOOLS && subTab != null) subTab else state.activeToolsSubTab
@@ -110,13 +112,40 @@ class NexoraLocalViewModel(
     override fun setStudySubTab(index: Int) = _uiState.update { it.copy(activeStudySubTab = index) }
     override fun setStudioSubTab(index: Int) = _uiState.update { it.copy(activeStudioSubTab = index) }
     override fun setToolsSubTab(index: Int) = _uiState.update { it.copy(activeToolsSubTab = index) }
-    override fun openSettings() = _uiState.update { it.copy(inSettings = true) }
+    override fun openSettings() = _uiState.update { it.copy(inSettings = true, inModelManager = false) }
     override fun closeSettings() = _uiState.update { it.copy(inSettings = false) }
+    override fun openModelManager() = _uiState.update { it.copy(inModelManager = true, inSettings = false) }
+    override fun closeModelManager() = _uiState.update { it.copy(inModelManager = false) }
+    override fun applyAndTestModel(option: AiProviderOption, baseUrl: String, modelId: String) {
+        val existingKey = _uiState.value.providerConfigs[option]?.apiKey.orEmpty()
+        val resolvedUrl = baseUrl.trim().ifBlank {
+            _uiState.value.providerConfigs[option]?.baseUrl.orEmpty().ifBlank { option.defaultBaseUrl }
+        }
+        val resolvedModel = modelId.trim().ifBlank { option.defaultModel }
+        if (option.requiresCredentials && existingKey.isBlank()) {
+            saveProviderConfig(option, existingKey, resolvedUrl, resolvedModel, activate = true)
+            _uiState.update {
+                it.copy(
+                    statusMessage = "Saved $resolvedModel. Add an API key in Settings → AI Provider to verify."
+                )
+            }
+            return
+        }
+        testProviderConnection(option, existingKey, resolvedUrl, resolvedModel)
+    }
     override fun updateSearchQuery(query: String) = _uiState.update { it.copy(searchQuery = query) }
     override fun clearStatusMessage() = _uiState.update { it.copy(statusMessage = null) }
 
     override fun setDarkTheme(dark: Boolean) = updateAndPersist("Switched theme", if (dark) "Dark mode" else "Light mode", "Settings") {
         it.copy(isDarkTheme = dark)
+    }
+
+    override fun setReducedMotion(enabled: Boolean) = updateAndPersist(
+        "Updated orb motion",
+        if (enabled) "Reduced motion enabled" else "Full orb motion enabled",
+        "Settings"
+    ) {
+        it.copy(reducedMotionEnabled = enabled)
     }
 
     override fun setLanguage(language: AppLanguage) = updateAndPersist("Updated language", language.displayName, "Settings") {
@@ -366,7 +395,8 @@ class NexoraLocalViewModel(
         )
         val convoIdFinal = targetConvoId ?: return
 
-        viewModelScope.launch {
+        activeStreamJob?.cancel()
+        activeStreamJob = viewModelScope.launch {
             val acc = StringBuilder()
             try {
                 aiService.streamChat(
@@ -394,6 +424,23 @@ class NexoraLocalViewModel(
                     )
                 }
             } catch (e: CancellationException) {
+                val partial = acc.toString().trim()
+                val stoppedMsg = if (partial.isNotEmpty()) {
+                    ChatMessage(newId(), "assistant", "$partial\n\n_(Generation stopped)_", nowShort())
+                } else {
+                    ChatMessage(newId(), "system_notice", "Generation stopped.", nowShort())
+                }
+                updateAndPersist { s ->
+                    s.copy(
+                        isAiStreaming = false,
+                        streamingDraftText = "",
+                        conversations = s.conversations.map { c ->
+                            if (c.id == convoIdFinal) {
+                                c.copy(messages = c.messages + stoppedMsg, updatedAt = nowShort())
+                            } else c
+                        }
+                    )
+                }
                 throw e
             } catch (e: Exception) {
                 val errText = e.localizedMessage ?: "Unable to reach AI provider."
@@ -410,7 +457,18 @@ class NexoraLocalViewModel(
                         statusMessage = errText
                     )
                 }
+            } finally {
+                activeStreamJob = null
             }
+        }
+    }
+
+    override fun stopAiGeneration() {
+        val job = activeStreamJob
+        if (job != null && job.isActive) {
+            job.cancel()
+        } else {
+            _uiState.update { it.copy(isAiStreaming = false, streamingDraftText = "") }
         }
     }
 
@@ -839,6 +897,7 @@ class NexoraLocalViewModel(
         viewModelScope.launch {
             youTubeApi.fetchChannelByApiKey(apiKey, channelQuery).onSuccess { channel ->
                 youtubeAccessToken = null
+                localStore.saveVerifiedYouTubeChannel(channel)
                 updateAndPersist("Linked YouTube channel", "${channel.title} (API Key)", "Studio") {
                     it.copy(
                         youtubeChannel = channel,
@@ -867,6 +926,7 @@ class NexoraLocalViewModel(
     override fun disconnectYouTube(context: Context) {
         val token = youtubeAccessToken
         youtubeAccessToken = null
+        localStore.saveVerifiedYouTubeChannel(null)
         _uiState.update {
             it.copy(
                 youtubeChannel = null,

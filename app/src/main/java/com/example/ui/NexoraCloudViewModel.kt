@@ -70,6 +70,7 @@ private sealed interface StreamState<out T> {
 private data class LocalNavState(
     val currentTab: NexoraTab = NexoraTab.HOME,
     val inSettings: Boolean = false,
+    val inModelManager: Boolean = false,
     val activeStudySubTab: Int = 0,
     val activeStudioSubTab: Int = 0,
     val activeToolsSubTab: Int = 0,
@@ -77,7 +78,8 @@ private data class LocalNavState(
     val activeConversationId: String? = null,
     val devRunJsEnabled: Boolean = false,
     val statusMessage: String? = null,
-    val syncError: String? = null
+    val syncError: String? = null,
+    val reducedMotionEnabled: Boolean = false
 )
 
 private data class AiSessionState(
@@ -144,8 +146,11 @@ class NexoraCloudViewModel(
         SearchableTool("st_profile", "Profile & Cloud Sync", "Account summary & workspace export", NexoraTab.PROFILE)
     )
 
+    private var activeStreamJob: kotlinx.coroutines.Job? = null
     private val seedLocalState = localStore.loadState()
-    private val navState = MutableStateFlow(LocalNavState())
+    private val navState = MutableStateFlow(
+        LocalNavState(reducedMotionEnabled = seedLocalState.reducedMotionEnabled)
+    )
     private val selectedConvoIdFlow = MutableStateFlow<String?>(null)
     private val galleryFlow = MutableStateFlow(seedLocalState.creativeGallery)
     private val aiSessionFlow = MutableStateFlow(
@@ -158,6 +163,7 @@ class NexoraCloudViewModel(
     )
     private val youTubeSessionFlow = MutableStateFlow(
         YouTubeSessionState(
+            channel = localStore.loadVerifiedYouTubeChannel(),
             savedApiKey = localStore.loadYouTubeApiKey(),
             savedChannelQuery = localStore.loadYouTubeChannelQuery()
         )
@@ -321,10 +327,12 @@ class NexoraCloudViewModel(
             showSplash = false,
             currentTab = nav.currentTab,
             inSettings = nav.inSettings,
+            inModelManager = nav.inModelManager,
             activeStudySubTab = nav.activeStudySubTab,
             activeStudioSubTab = nav.activeStudioSubTab,
             activeToolsSubTab = nav.activeToolsSubTab,
             isDarkTheme = wsDoc?.darkTheme ?: seedLocalState.isDarkTheme,
+            reducedMotionEnabled = nav.reducedMotionEnabled,
             language = language,
             notificationsEnabled = wsDoc?.notificationsEnabled ?: true,
             aiProvider = provider,
@@ -413,6 +421,7 @@ class NexoraCloudViewModel(
             state.copy(
                 currentTab = tab,
                 inSettings = false,
+                inModelManager = false,
                 activeStudySubTab = if (tab == NexoraTab.STUDY && subTab != null) subTab else state.activeStudySubTab,
                 activeStudioSubTab = if (tab == NexoraTab.STUDIO && subTab != null) subTab else state.activeStudioSubTab,
                 activeToolsSubTab = if (tab == NexoraTab.TOOLS && subTab != null) subTab else state.activeToolsSubTab
@@ -423,8 +432,27 @@ class NexoraCloudViewModel(
     override fun setStudySubTab(index: Int) = navState.update { it.copy(activeStudySubTab = index) }
     override fun setStudioSubTab(index: Int) = navState.update { it.copy(activeStudioSubTab = index) }
     override fun setToolsSubTab(index: Int) = navState.update { it.copy(activeToolsSubTab = index) }
-    override fun openSettings() = navState.update { it.copy(inSettings = true) }
+    override fun openSettings() = navState.update { it.copy(inSettings = true, inModelManager = false) }
     override fun closeSettings() = navState.update { it.copy(inSettings = false) }
+    override fun openModelManager() = navState.update { it.copy(inModelManager = true, inSettings = false) }
+    override fun closeModelManager() = navState.update { it.copy(inModelManager = false) }
+    override fun applyAndTestModel(option: AiProviderOption, baseUrl: String, modelId: String) {
+        val existingKey = aiSessionFlow.value.providerConfigs[option]?.apiKey.orEmpty()
+        val resolvedUrl = baseUrl.trim().ifBlank {
+            aiSessionFlow.value.providerConfigs[option]?.baseUrl.orEmpty().ifBlank { option.defaultBaseUrl }
+        }
+        val resolvedModel = modelId.trim().ifBlank { option.defaultModel }
+        if (option.requiresCredentials && existingKey.isBlank()) {
+            saveProviderConfig(option, existingKey, resolvedUrl, resolvedModel, activate = true)
+            navState.update {
+                it.copy(
+                    statusMessage = "Saved $resolvedModel. Add an API key in Settings → AI Provider to verify."
+                )
+            }
+            return
+        }
+        testProviderConnection(option, existingKey, resolvedUrl, resolvedModel)
+    }
     override fun updateSearchQuery(query: String) = navState.update { it.copy(searchQuery = query) }
     override fun clearStatusMessage() = navState.update { it.copy(statusMessage = null, syncError = null) }
 
@@ -435,6 +463,11 @@ class NexoraCloudViewModel(
         launchMutation("Switched theme", if (dark) "Dark obsidian mode" else "Light precision mode", "Settings") {
             repository.updateWorkspaceFields(currentUserId, mapOf("darkTheme" to dark))
         }
+    }
+
+    override fun setReducedMotion(enabled: Boolean) {
+        navState.update { it.copy(reducedMotionEnabled = enabled) }
+        localStore.saveState(uiState.value.copy(reducedMotionEnabled = enabled))
     }
 
     override fun setLanguage(language: AppLanguage) {
@@ -693,7 +726,8 @@ class NexoraCloudViewModel(
             modelName = current.selectedModelLabel
         )
 
-        viewModelScope.launch {
+        activeStreamJob?.cancel()
+        activeStreamJob = viewModelScope.launch {
             val acc = StringBuilder()
             var replyRole = "assistant"
             var finalReplyText: String
@@ -711,11 +745,42 @@ class NexoraCloudViewModel(
                 }
                 finalReplyText = acc.toString().trim().ifBlank { "No response returned by provider." }
             } catch (e: CancellationException) {
+                val partial = acc.toString().trim()
+                val stoppedText = if (partial.isNotEmpty()) "$partial\n\n_(Generation stopped)_" else "Generation stopped."
+                val stoppedRole = if (partial.isNotEmpty()) "assistant" else "system_notice"
+                aiSessionFlow.update {
+                    it.copy(
+                        isAiStreaming = false,
+                        streamingDraftText = "",
+                        streamingConvoId = null,
+                        pendingUserMessage = null
+                    )
+                }
+                // Persist stopped message non-cancellably on separate scope only if user initiated stop
+                viewModelScope.launch {
+                    repository.appendPromptDraft(
+                        userId = currentUserId,
+                        conversationId = activeConvoId,
+                        promptText = storedPrompt,
+                        noticeText = stoppedText,
+                        modelLabel = current.selectedModelLabel,
+                        languageCode = current.language.shortCode,
+                        timeLabel = nowShort(),
+                        shouldUpdateTitle = shouldUpdateTitle,
+                        replyRole = stoppedRole
+                    ).onSuccess { convoId ->
+                        selectedConvoIdFlow.value = convoId
+                        navState.update { it.copy(activeConversationId = convoId) }
+                    }
+                }
+                activeStreamJob = null
                 throw e
             } catch (e: Exception) {
                 replyRole = "system_notice"
                 finalReplyText = e.localizedMessage ?: "Unable to reach AI provider."
                 navState.update { it.copy(statusMessage = finalReplyText) }
+            } finally {
+                activeStreamJob = null
             }
 
             val res = repository.appendPromptDraft(
@@ -743,6 +808,22 @@ class NexoraCloudViewModel(
                 repository.logActivity(currentUserId, "AI chat message", effectivePrompt.take(40), "AI", nowShort())
             }.onFailure { err ->
                 reportError(err, "Failed to save chat exchange")
+            }
+        }
+    }
+
+    override fun stopAiGeneration() {
+        val job = activeStreamJob
+        if (job != null && job.isActive) {
+            job.cancel()
+        } else {
+            aiSessionFlow.update {
+                it.copy(
+                    isAiStreaming = false,
+                    streamingDraftText = "",
+                    streamingConvoId = null,
+                    pendingUserMessage = null
+                )
             }
         }
     }
@@ -1118,6 +1199,7 @@ class NexoraCloudViewModel(
         viewModelScope.launch {
             youTubeApi.fetchChannelByApiKey(apiKey, channelQuery)
                 .onSuccess { channel ->
+                    localStore.saveVerifiedYouTubeChannel(channel)
                     youTubeSessionFlow.update {
                         it.copy(
                             accessToken = null,
@@ -1144,6 +1226,7 @@ class NexoraCloudViewModel(
 
     override fun disconnectYouTube(context: Context) {
         val currentSession = youTubeSessionFlow.value
+        localStore.saveVerifiedYouTubeChannel(null)
         youTubeSessionFlow.update {
             it.copy(accessToken = null, channel = null, isConnecting = false, error = null)
         }
